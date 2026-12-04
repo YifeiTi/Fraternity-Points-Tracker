@@ -13,12 +13,14 @@ wait for approval. Paths are relative to the configured API base URL.
 | POST | `/events` | officer | Create an event with a name, scheduled time, and positive capacity. | 400 invalid event data; 401; 403; 429 |
 | GET | `/events/{event_id}` | member | Get event details and the caller's registration or waitlist status. | 400 malformed identifier; 401; 403; 404 event not found; 429 |
 | POST | `/events/{event_id}/join` | member | Register the caller if space exists, otherwise place the caller on the waitlist. | 400 malformed identifier; 401; 403; 404 event not found; 409 already registered or waitlisted; 429 |
-| POST | `/events/{event_id}/leave` | member | Remove the caller from registration or the waitlist and automatically promote a waiting member if a registered place opens. | 400 malformed identifier; 401; 403; 404 event not found; 409 caller is neither registered nor waitlisted; 429 |
-| POST | `/events/{event_id}/attendance` | officer | Record attendance for a member identified in the request body. | 400 invalid attendance data; 401; 403; 404 event or member not found; 409 attendance already recorded or member ineligible under the approved attendance rule; 429 |
-| POST | `/members/{member_id}/points` | officer | Award a positive number of points to a member with a reason and an optional event reference. | 400 invalid award data; 401; 403; 404 member or referenced event not found; 409 member inactive or award conflicts with the approved repeat-award rule; 429 |
+| POST | `/events/{event_id}/leave` | member | Remove the caller from registration or the waitlist and automatically promote the earliest eligible waitlisted member if a registered place opens. | 400 malformed identifier; 401; 403; 404 event not found; 409 caller is neither registered nor waitlisted; 429 |
+| POST | `/events/{event_id}/attendance` | officer | Record a registered member's attendance without awarding points; walk-ins are not allowed. | 400 invalid attendance data; 401; 403; 404 event or member not found; 409 attendance already recorded or member not registered; 429 |
+| POST | `/members/{member_id}/points` | officer | Award points with a reason and optional event reference, limited to one point total per member per event. | 400 invalid award data or event-linked amount other than 1; 401; 403; 404 member or referenced event not found; 409 member inactive or member already awarded a point for this event; 429 |
 | GET | `/members/me/points` | member | Get the authenticated member's total points. | 401; 403; 429 |
 | GET | `/members/me/history` | member | List the authenticated member's point awards with amounts, reasons, timestamps, and event references when present. | 400 invalid query; 401; 403; 429 |
-| GET | `/leaderboard` | member | List member display names and total points in descending point order. | 400 invalid query; 401; 403; 429 |
+| GET | `/members/{member_id}/points` | officer | Get a specified member's total points, including an inactive member's retained total. | 400 malformed identifier; 401; 403; 404 member not found; 429 |
+| GET | `/members/{member_id}/history` | officer | List a specified member's point awards, including an inactive member's retained history. | 400 invalid query or malformed identifier; 401; 403; 404 member not found; 429 |
+| GET | `/leaderboard` | member | List all-time or semester point totals, including inactive members, descending by points and alphabetically for ties. | 400 invalid scope or semester selection; 401; 403; 429 |
 | POST | `/members` | officer | Add a chapter member record using an identity reference and display name. | 400 invalid member data; 401; 403; 409 member already exists; 429 |
 | POST | `/members/{member_id}/inactivate` | officer | Mark a chapter member inactive while retaining their historical records. | 400 malformed identifier; 401; 403; 404 member not found; 409 member already inactive; 429 |
 
@@ -50,23 +52,48 @@ wait for approval. Paths are relative to the configured API base URL.
   or access patterns. List pagination and detailed payload schemas remain draft
   decisions to settle before implementing models.
 
-## Questions for review before implementation
+## Decisions supplied by Yifei — 2026-12-04
 
-1. Should waitlist promotion use first-in, first-out order? What happens to an
-   inactive member already registered or waiting when an officer inactivates them?
-2. Is attendance restricted to registered members, or may officers record walk-ins
-   and waitlisted members? Is a correction operation needed?
-3. May officers award points more than once for the same member and event, and
-   are awards without an event allowed? Should recording attendance also award
-   points, or should awards remain a separate officer action?
-4. Are member totals, history, and leaderboard rankings all-time, or scoped to a
-   semester? Should inactive members appear on the leaderboard, and how should
-   tied scores be ordered?
-5. Does adding a member only create a chapter record linked to an existing Cognito
-   identity, or must it also support an invitation/account-creation flow?
-6. Are self-service points/history sufficient, or should officers also be able to
-   retrieve another member's points/history? What page size and pagination
-   behavior should list endpoints expose?
+- Waitlist promotion is first-in, first-out: the member who joined the waitlist
+  earliest gets the next available place. Inactive members cannot register or
+  join the waitlist. Cleanup of existing entries on inactivation remains an open
+  decision below.
+- No walk-ins. Attendance is recorded for registered members; a waitlisted member
+  must first be promoted to registered status. Recording attendance is an officer
+  duty and does not award points.
+- An officer can award at most **one point total per member per event**, across
+  all officers and requests. An event-linked award must have amount `1`; another
+  award for that member/event conflicts with the existing award. Awards without
+  an event are allowed and do not share an artificial "no event" uniqueness rule.
+  Positive integer amounts for these eventless awards are proposed for approval.
+- The leaderboard supports both all-time and semester views. Inactive members
+  may appear, and equal point totals are ordered alphabetically. Proposed detail:
+  compare display names case-insensitively, then opaque member IDs when names
+  also match so ordering is deterministic.
+- Officers can retrieve any chapter member's points and history. Ordinary
+  members retain self-service access only. The `/members/me/...` routes must be
+  resolved before the variable `/members/{member_id}/...` routes.
+
+## Remaining review decisions
+
+1. **Member setup:** recommended proposal: `POST /members` creates a chapter record
+   linked to an existing Cognito account using an opaque identity reference.
+   Account setup stays in Yifei's Cognito work; this endpoint does not create an
+   account or send an invitation. Confirm this approach or request an invitation
+   flow before implementation. `TODO(yifei)`: Define the identity reference and
+   mapping behind the authentication interface.
+2. **Inactivation of existing signups:** should inactivation remove registrations
+   and waitlist entries, promoting the next active member when a place opens, or
+   keep entries and skip inactive members during promotion? Removing entries and
+   promoting is recommended; this is not yet an approved side effect.
+3. **Semester definition:** specify semester date ranges and whether a point belongs
+   to a semester by award date or event date. Award date is recommended because it
+   also supports eventless awards. No semester boundaries are assumed.
+4. **Remaining contract details:** pagination and complete request/response schemas
+   need agreement before the scaffold models are implemented. The proposed member
+   points/history endpoints currently return all-time data; semester selection is
+   required for the leaderboard. Attendance corrections are outside this draft's
+   endpoint list unless requested.
 
 ## Reserved implementation boundaries
 
@@ -77,7 +104,7 @@ wait for approval. Paths are relative to the configured API base URL.
   role enforcement behind an authentication interface.
 - `TODO(yifei)`: Implement concurrency-safe capacity enforcement, waitlisting,
   and promotion so simultaneous joins/leaves cannot overbook an event or promote
-  a member twice. Ordering and eligibility depend on the review decisions above.
+  a member twice. Use FIFO ordering and the approved eligibility/inactivation rules.
 - `TODO(yifei)`: Define retry/idempotency behavior for attendance and point awards
   before clients or seed scripts retry writes automatically.
 - No Terraform, ECS/Fargate, networking, security groups, or IAM design is included
