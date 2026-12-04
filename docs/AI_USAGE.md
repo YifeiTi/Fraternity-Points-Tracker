@@ -11,5 +11,11 @@ section. Entries describe assistance, not student-authored implementation.
 | 2026-12-04 | 1 — Inactivation and semester clarification | `docs/API.md`, `docs/AI_USAGE.md` | Recorded approved signup removal with FIFO promotion on inactivation and award-date attribution for semester points. Semester boundaries and overall contract approval remain pending. |
 | 2026-12-04 | 1 — Semester dates | `docs/API.md`, `docs/AI_USAGE.md` | Recorded Yifei's annual winter (August 20–December 15) and spring (January 6–April 30) ranges, inclusive dates, and treatment of awards outside semesters; proposed America/New_York for boundary times. Contract remains DRAFT. |
 
-Tasks 2–7 have not been started. No DynamoDB schema, Cognito JWT validation, IAM,
-or Terraform files were generated or modified in Task 1.
+## Approved scaffolding work
+
+| Date | Task | Files or areas generated | Scope and validation |
+| --- | --- | --- | --- |
+| 2026-12-04 | 2 — Backend | `backend/main.py`, `backend/__init__.py`, `backend/api.py`, `backend/auth.py`, `backend/errors.py`, `backend/settings.py`, `backend/schemas.py`, dependency files, `.env.example`, `pytest.ini`, `backend/tests/test_api.py`; payload details in `docs/API.md` | Added approved HTTP models, health, safe errors, environment settings, role guards, and explicit authentication/persistence stubs. Legacy SQL code is retained but not imported. Tests use dependency overrides; no AWS calls or moto needed. |
+
+No DynamoDB schema, Cognito JWT validation, IAM, or Terraform files were generated
+or modified. New work is authorized by Yifei's approval to continue.

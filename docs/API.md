@@ -1,8 +1,8 @@
-# Event Point Tracker API — DRAFT
+# Event Point Tracker API
 
-Status: **DRAFT — awaiting Yifei's approval.** This document proposes the API
-surface for Task 1. Backend, frontend, infrastructure, and other scaffolding must
-wait for approval. Paths are relative to the configured API base URL.
+Status: **Approved for scaffolding by Yifei on 2026-12-04.** Paths are relative
+to the configured API base URL. Payload details below make the approved behavior
+concrete without specifying storage keys or Cognito validation.
 
 ## Endpoint contract
 
@@ -24,7 +24,7 @@ wait for approval. Paths are relative to the configured API base URL.
 | POST | `/members` | officer | Add a chapter member record using an identity reference and display name. | 400 invalid member data; 401; 403; 409 member already exists; 429 |
 | POST | `/members/{member_id}/inactivate` | officer | Mark a member inactive, remove their registrations/waitlist entries, and fill opened places from the active FIFO waitlist while retaining historical records. | 400 malformed identifier; 401; 403; 404 member not found; 409 member already inactive; 429 |
 
-## Shared semantics proposed for approval
+## Shared semantics
 
 - `member` means an authenticated, active chapter member; officers can also use
   member endpoints. `officer` additionally requires the officer role. Self-service
@@ -39,18 +39,22 @@ wait for approval. Paths are relative to the configured API base URL.
 - `404` means a referenced resource does not exist. `409` means the request
   conflicts with the current resource state. A full event is **not** an error:
   joining succeeds with a waitlisted status.
-- Proposed success statuses: `201` for creating an event, member, attendance
+- Success statuses: `201` for creating an event, member, attendance
   record, or point award; `200` for reads, joining, leaving, and inactivation.
   Health returns `{"status":"ok"}`. Joining returns `registered` or `waitlisted`;
   leaving confirms removal and whether automatic promotion occurred.
-- Proposed application error shape:
+- Application error shape:
   `{"error":{"code":"EVENT_NOT_FOUND","message":"Event not found"}}`.
   Codes are stable machine-readable strings; messages contain no secrets or
   internal exception details. Gateway-generated responses need separate
   integration work before the same shape can be guaranteed there.
 - Resource IDs are opaque API values. They do not specify DynamoDB keys, indexes,
-  or access patterns. List pagination and detailed payload schemas remain draft
-  decisions to settle before implementing models.
+  or access patterns. Identifiers contain 1–128 letters, digits, underscores, or
+  hyphens. Generated member IDs must not use the reserved literal `me`.
+- During scaffolding, unfinished operations return `501 NOT_IMPLEMENTED` using
+  the same error envelope. Missing authentication returns `401`; supplied tokens
+  reach the Cognito stub and return `501`, never authenticated success. Unexpected
+  failures return `500 INTERNAL_ERROR` without exception details.
 
 ## Decisions supplied by Yifei — 2026-12-04
 
@@ -67,9 +71,9 @@ wait for approval. Paths are relative to the configured API base URL.
   all officers and requests. An event-linked award must have amount `1`; another
   award for that member/event conflicts with the existing award. Awards without
   an event are allowed and do not share an artificial "no event" uniqueness rule.
-  Positive integer amounts for these eventless awards are proposed for approval.
+  Positive integer amounts are allowed for these eventless awards.
 - The leaderboard supports both all-time and semester views. Inactive members
-  may appear, and equal point totals are ordered alphabetically. Proposed detail:
+  may appear, and equal point totals are ordered alphabetically:
   compare display names case-insensitively, then opaque member IDs when names
   also match so ordering is deterministic.
 - Semester totals count points by the date they were awarded, including awards
@@ -82,23 +86,57 @@ wait for approval. Paths are relative to the configured API base URL.
   members retain self-service access only. The `/members/me/...` routes must be
   resolved before the variable `/members/{member_id}/...` routes.
 
-## Remaining review decisions
+## Member setup and semester boundaries
 
-1. **Member setup:** recommended proposal: `POST /members` creates a chapter record
+1. **Member setup:** `POST /members` creates a chapter record
    linked to an existing Cognito account using an opaque identity reference.
    Account setup stays in Yifei's Cognito work; this endpoint does not create an
-   account or send an invitation. Confirm this approach or request an invitation
-   flow before implementation. `TODO(yifei)`: Define the identity reference and
+   account or send an invitation. `TODO(yifei)`: Define the identity reference and
    mapping behind the authentication interface.
-2. **Semester timezone:** date ranges and award-date attribution are approved.
-   Proposed boundary timezone: `America/New_York`. Include the entire end date
+2. **Semester timezone:** `America/New_York`. Include the entire end date
    by using an exclusive cutoff at midnight on December 16 for winter and May 1
    for spring, in the selected year and timezone.
-3. **Remaining contract details:** pagination and complete request/response schemas
-   need agreement before the scaffold models are implemented. The proposed member
-   points/history endpoints currently return all-time data; semester selection is
-   required for the leaderboard. Attendance corrections are outside this draft's
-   endpoint list unless requested.
+3. Member points/history return all-time data; semester selection is supported by
+   the leaderboard. Attendance corrections are outside this endpoint list.
+
+## JSON payloads and pagination
+
+Bodies reject unknown fields. Names, identity references, and reasons are trimmed,
+nonempty strings of at most 200 characters. Capacity and point amounts are positive
+integers (booleans are not numbers). Timestamps use ISO 8601 with a UTC offset.
+The backend generates IDs, `recorded_at`, and `awarded_at`; clients cannot backdate
+awards. A successful member creation sets `active` to `true`.
+
+| Operation | Request body or query | Success body |
+| --- | --- | --- |
+| Health | None | `{status: "ok"}` |
+| Create event | `{name, starts_at, capacity}` | Event |
+| List/get event | List pagination / path ID | Page of Event / Event |
+| Join | No body | `{event_id, status: "registered" or "waitlisted"}` |
+| Leave | No body | `{event_id, status: "removed", promotion_occurred: boolean}` |
+| Record attendance | `{member_id}` | `{event_id, member_id, recorded_at}` |
+| Award points | `{amount, reason, event_id?: string or null}` | Award |
+| Member points | Path or authenticated member | `{member_id, total_points}` |
+| Member history | List pagination | Page of Award, newest award first; award ID breaks timestamp ties |
+| Leaderboard | List pagination, `scope=all_time` (default) or `scope=semester&term=winter\|spring&year=YYYY` | Page of `{member_id, display_name, active, total_points}` |
+| Add member | `{identity_reference, display_name}` | `{member_id, identity_reference, display_name, active}` |
+| Inactivate member | No body | `{member_id, active: false, removed_registrations, removed_waitlist_entries, promotions}` |
+
+- **Event:** `{event_id, name, starts_at, capacity, registered_count, waitlist_count,
+  registration_status}`. The caller's status is `registered`, `waitlisted`, or `null`.
+  Event lists sort by `starts_at` ascending, then event ID.
+- **Award:** `{award_id, member_id, amount, reason, event_id, awarded_at}`.
+  An eventless award has `event_id: null`.
+- **Page:** `{items: [...], next_cursor: string or null}`. All list endpoints accept
+  `limit` (default 20, range 1–100) and optional `cursor` (1–2048 characters).
+  Treat cursors as opaque: return them unchanged with the same filters on the next
+  request. `null` means no next page. Invalid or mismatched cursors return `400`.
+  `TODO(yifei)`: Implement cursor encoding/validation for the chosen access patterns.
+- Semester scope requires both `term` and `year` (1900–9999); all-time scope rejects
+  either field. Invalid combinations return `400`. Pagination is applied after
+  ordering/filtering. HTTP clients must URL-encode identifiers and cursors.
+- Point uniqueness is enforced across requests/officers, not merely by validating
+  an award amount of 1. The backend implementation must enforce this atomically.
 
 ## Reserved implementation boundaries
 
