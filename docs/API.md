@@ -74,7 +74,10 @@ wait for approval. Paths are relative to the configured API base URL.
   also match so ordering is deterministic.
 - Semester totals count points by the date they were awarded, including awards
   without an event. An event's date does not determine the award's semester.
-  Semester date ranges remain to be specified.
+  Winter runs from **August 20 through December 15** each year; spring runs from
+  **January 6 through April 30** each year. Both start and end dates are included.
+  Each semester selection identifies its year. Awards outside these date ranges
+  still count toward all-time totals but not toward either semester's total.
 - Officers can retrieve any chapter member's points and history. Ordinary
   members retain self-service access only. The `/members/me/...` routes must be
   resolved before the variable `/members/{member_id}/...` routes.
@@ -87,9 +90,10 @@ wait for approval. Paths are relative to the configured API base URL.
    account or send an invitation. Confirm this approach or request an invitation
    flow before implementation. `TODO(yifei)`: Define the identity reference and
    mapping behind the authentication interface.
-2. **Semester definition:** specify each semester's start and end dates and the
-   timezone used at those boundaries. Award-date attribution is approved; no
-   semester boundaries are assumed.
+2. **Semester timezone:** date ranges and award-date attribution are approved.
+   Proposed boundary timezone: `America/New_York`. Include the entire end date
+   by using an exclusive cutoff at midnight on December 16 for winter and May 1
+   for spring, in the selected year and timezone.
 3. **Remaining contract details:** pagination and complete request/response schemas
    need agreement before the scaffold models are implemented. The proposed member
    points/history endpoints currently return all-time data; semester selection is
