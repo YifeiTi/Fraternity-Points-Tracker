@@ -20,9 +20,9 @@ wait for approval. Paths are relative to the configured API base URL.
 | GET | `/members/me/history` | member | List the authenticated member's point awards with amounts, reasons, timestamps, and event references when present. | 400 invalid query; 401; 403; 429 |
 | GET | `/members/{member_id}/points` | officer | Get a specified member's total points, including an inactive member's retained total. | 400 malformed identifier; 401; 403; 404 member not found; 429 |
 | GET | `/members/{member_id}/history` | officer | List a specified member's point awards, including an inactive member's retained history. | 400 invalid query or malformed identifier; 401; 403; 404 member not found; 429 |
-| GET | `/leaderboard` | member | List all-time or semester point totals, including inactive members, descending by points and alphabetically for ties. | 400 invalid scope or semester selection; 401; 403; 429 |
+| GET | `/leaderboard` | member | List all-time or semester point totals counted by award date, including inactive members, descending by points and alphabetically for ties. | 400 invalid scope or semester selection; 401; 403; 429 |
 | POST | `/members` | officer | Add a chapter member record using an identity reference and display name. | 400 invalid member data; 401; 403; 409 member already exists; 429 |
-| POST | `/members/{member_id}/inactivate` | officer | Mark a chapter member inactive while retaining their historical records. | 400 malformed identifier; 401; 403; 404 member not found; 409 member already inactive; 429 |
+| POST | `/members/{member_id}/inactivate` | officer | Mark a member inactive, remove their registrations/waitlist entries, and fill opened places from the active FIFO waitlist while retaining historical records. | 400 malformed identifier; 401; 403; 404 member not found; 409 member already inactive; 429 |
 
 ## Shared semantics proposed for approval
 
@@ -56,8 +56,10 @@ wait for approval. Paths are relative to the configured API base URL.
 
 - Waitlist promotion is first-in, first-out: the member who joined the waitlist
   earliest gets the next available place. Inactive members cannot register or
-  join the waitlist. Cleanup of existing entries on inactivation remains an open
-  decision below.
+  join the waitlist. Inactivation removes the member's existing registrations and
+  waitlist entries. Each opened place automatically goes to the earliest active
+  member on that event's waitlist. The chapter member record, attendance history,
+  and point history are retained; inactivation does not delete the member.
 - No walk-ins. Attendance is recorded for registered members; a waitlisted member
   must first be promoted to registered status. Recording attendance is an officer
   duty and does not award points.
@@ -70,6 +72,9 @@ wait for approval. Paths are relative to the configured API base URL.
   may appear, and equal point totals are ordered alphabetically. Proposed detail:
   compare display names case-insensitively, then opaque member IDs when names
   also match so ordering is deterministic.
+- Semester totals count points by the date they were awarded, including awards
+  without an event. An event's date does not determine the award's semester.
+  Semester date ranges remain to be specified.
 - Officers can retrieve any chapter member's points and history. Ordinary
   members retain self-service access only. The `/members/me/...` routes must be
   resolved before the variable `/members/{member_id}/...` routes.
@@ -82,14 +87,10 @@ wait for approval. Paths are relative to the configured API base URL.
    account or send an invitation. Confirm this approach or request an invitation
    flow before implementation. `TODO(yifei)`: Define the identity reference and
    mapping behind the authentication interface.
-2. **Inactivation of existing signups:** should inactivation remove registrations
-   and waitlist entries, promoting the next active member when a place opens, or
-   keep entries and skip inactive members during promotion? Removing entries and
-   promoting is recommended; this is not yet an approved side effect.
-3. **Semester definition:** specify semester date ranges and whether a point belongs
-   to a semester by award date or event date. Award date is recommended because it
-   also supports eventless awards. No semester boundaries are assumed.
-4. **Remaining contract details:** pagination and complete request/response schemas
+2. **Semester definition:** specify each semester's start and end dates and the
+   timezone used at those boundaries. Award-date attribution is approved; no
+   semester boundaries are assumed.
+3. **Remaining contract details:** pagination and complete request/response schemas
    need agreement before the scaffold models are implemented. The proposed member
    points/history endpoints currently return all-time data; semester selection is
    required for the leaderboard. Attendance corrections are outside this draft's
