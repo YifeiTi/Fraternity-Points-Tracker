@@ -1,0 +1,36 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      CORS_ORIGINS: '["http://localhost:5173"]'
+      SEMESTER_TIMEZONE: America/New_York
+      AWS_REGION: ${LOCAL_AWS_REGION:-us-east-1}
+      DYNAMODB_ENDPOINT_URL: http://dynamodb-local:8000
+      # LOCAL ONLY: dummy values; never use real AWS keys in this Compose stack.
+      # These deliberately do not inherit the host's AWS credentials.
+      AWS_ACCESS_KEY_ID: localonly
+      AWS_SECRET_ACCESS_KEY: localonly
+      AWS_EC2_METADATA_DISABLED: "true"
+    depends_on:
+      dynamodb-local:
+        condition: service_started
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  dynamodb-local:
+    image: amazon/dynamodb-local:3.3.2
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-inMemory"]
+    working_dir: /home/dynamodblocal
+    ports:
+      - "127.0.0.1:8001:8000"
+    # No table creation: TODO(yifei) after the DynamoDB design is ready.
+    # In-memory data is deliberately disposable when this container stops.

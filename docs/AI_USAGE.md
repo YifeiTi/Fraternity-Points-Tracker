@@ -19,3 +19,7 @@ section. Entries describe assistance, not student-authored implementation.
 
 No DynamoDB schema, Cognito JWT validation, IAM, or Terraform files were generated
 or modified. New work is authorized by Yifei's approval to continue.
+
+| Date | Task | Files or areas generated | Scope and validation |
+| --- | --- | --- | --- |
+| 2026-12-04 | 3 — Containers | `backend/Dockerfile`, `.dockerignore`, `docker-compose.yml` | Multi-stage pinned Python image, UID/GID 10001 runtime, allowlisted image source, and disposable DynamoDB Local with local-only dummy credentials. Compose configuration checked; container execution requires the stopped Docker Desktop engine. |

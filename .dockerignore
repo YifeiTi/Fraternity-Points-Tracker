@@ -1,0 +1,12 @@
+# Allow only active backend source and dependency metadata into the build context.
+**
+!backend/
+!backend/Dockerfile
+!backend/requirements.txt
+!backend/__init__.py
+!backend/main.py
+!backend/api.py
+!backend/auth.py
+!backend/errors.py
+!backend/settings.py
+!backend/schemas.py
