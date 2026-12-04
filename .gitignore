@@ -1,14 +1,51 @@
 node_modules/
 .next/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+yarn-error.log*
 
 __pycache__/
 *.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
 .venv/
 venv/
 
 .env
 .env.local
 .env.*
+!.env.example
+
+# Terraform provider cache and potentially sensitive state/plan files.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.plan
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Local credentials; the provider dependency lockfile remains trackable.
+.aws/
+*.pem
+*.key
 
 .DS_Store
 .vscode/
