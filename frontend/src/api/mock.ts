@@ -2,7 +2,7 @@
 import type { Attendance, Award, ChapterEvent, EventInput, Member, Page, PageQuery, Session, TrackerApi } from '../types';
 import { ApiError } from './http';
 
-type DemoEvent = EventInput & { event_id: string; registered: string[]; waiting: string[] };
+type DemoEvent = EventInput & { event_id: string; registered: string[] };
 const fail = (status: number, code: string, message: string): never => { throw new ApiError(status, code, message); };
 const text = (value: string) => typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 200;
 
@@ -23,9 +23,9 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
     { member_id: 'member-sam', display_name: 'Sam Chen', identity_reference: 'demo-sam', active: false },
   ];
   const events: DemoEvent[] = [
-    { event_id: 'event-service', name: 'Community service morning', starts_at: new Date(now().getTime() + 2 * 86400000).toISOString(), capacity: 2, registered: ['member-casey', 'member-taylor'], waiting: [] },
-    { event_id: 'event-chapter', name: 'Weekly chapter meeting', starts_at: new Date(now().getTime() + 4 * 86400000).toISOString(), capacity: 30, registered: ['member-jordan', 'member-casey'], waiting: [] },
-    { event_id: 'event-study', name: 'Study night', starts_at: new Date(now().getTime() + 6 * 86400000).toISOString(), capacity: 12, registered: [], waiting: [] },
+    { event_id: 'event-service', name: 'Community service morning', starts_at: new Date(now().getTime() + 2 * 86400000).toISOString(), capacity: 2, registered: ['member-casey', 'member-taylor'] },
+    { event_id: 'event-chapter', name: 'Weekly chapter meeting', starts_at: new Date(now().getTime() + 4 * 86400000).toISOString(), capacity: 30, registered: ['member-jordan', 'member-casey'] },
+    { event_id: 'event-study', name: 'Study night', starts_at: new Date(now().getTime() + 6 * 86400000).toISOString(), capacity: 12, registered: [] },
   ];
   const awards: Award[] = members.flatMap((member, index) => [
     { award_id: `award-winter-${index}`, member_id: member.member_id, amount: [12, 10, 12, 8, 6][index], reason: 'Chapter service contributions', event_id: null, awarded_at: `${year}-10-04T16:00:00Z` },
@@ -49,16 +49,8 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
   function visible(item: DemoEvent): ChapterEvent {
     const session = caller();
     return { event_id: item.event_id, name: item.name, starts_at: item.starts_at, capacity: item.capacity,
-      registered_count: item.registered.length, waitlist_count: item.waiting.length,
-      registration_status: item.registered.includes(session.member_id) ? 'registered' : item.waiting.includes(session.member_id) ? 'waitlisted' : null };
-  }
-  function promote(item: DemoEvent): number {
-    let count = 0;
-    while (item.registered.length < item.capacity && item.waiting.length) {
-      const next = item.waiting.shift()!;
-      if (member(next).active) { item.registered.push(next); count++; }
-    }
-    return count;
+      registered_count: item.registered.length,
+      registration_status: item.registered.includes(session.member_id) ? 'registered' : null };
   }
   function page<T>(items: T[], query: PageQuery = {}, filter: string): Page<T> {
     const limit = query.limit ?? 20;
@@ -82,24 +74,23 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
     async createEvent(body) {
       caller(true);
       if (!text(body.name) || !Number.isInteger(body.capacity) || body.capacity < 1 || !Number.isFinite(Date.parse(body.starts_at)) || !/(Z|[+-]\d{2}:\d{2})$/.test(body.starts_at)) fail(400, 'INVALID_REQUEST', 'Supply a name, timezone-aware date, and positive capacity');
-      const created: DemoEvent = { ...body, name: body.name.trim(), event_id: id('event'), registered: [], waiting: [] };
+      const created: DemoEvent = { ...body, name: body.name.trim(), event_id: id('event'), registered: [] };
       events.push(created);
       return visible(created);
     },
     async joinEvent(eventId) {
       const session = caller(), item = event(eventId);
-      if (item.registered.includes(session.member_id) || item.waiting.includes(session.member_id)) fail(409, 'ALREADY_JOINED', 'You already joined this event');
-      const status = item.registered.length < item.capacity ? 'registered' : 'waitlisted';
-      (status === 'registered' ? item.registered : item.waiting).push(session.member_id);
-      return { event_id: eventId, status };
+      if (item.registered.includes(session.member_id)) fail(409, 'ALREADY_JOINED', 'You already joined this event');
+      if (item.registered.length >= item.capacity) fail(409, 'EVENT_FULL', 'This event is full');
+      item.registered.push(session.member_id);
+      return { event_id: eventId, status: 'registered' };
     },
     async leaveEvent(eventId) {
       const session = caller(), item = event(eventId);
       const registered = item.registered.includes(session.member_id);
-      if (!registered && !item.waiting.includes(session.member_id)) fail(409, 'NOT_JOINED', 'You have not joined this event');
+      if (!registered) fail(409, 'NOT_JOINED', 'You have not joined this event');
       item.registered = item.registered.filter(value => value !== session.member_id);
-      item.waiting = item.waiting.filter(value => value !== session.member_id);
-      return { event_id: eventId, status: 'removed', promotion_occurred: registered && promote(item) > 0 };
+      return { event_id: eventId, status: 'removed' };
     },
     async recordAttendance(eventId, memberId) {
       caller(true); member(memberId);
@@ -151,16 +142,13 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
       const selected = member(memberId);
       if (!selected.active) fail(409, 'ALREADY_INACTIVE', 'Member is already inactive');
       selected.active = false;
-      let removed_registrations = 0, removed_waitlist_entries = 0, promotions = 0;
+      let removed_registrations = 0;
       for (const item of events) {
         const registered = item.registered.includes(memberId);
         if (registered) removed_registrations++;
-        if (item.waiting.includes(memberId)) removed_waitlist_entries++;
         item.registered = item.registered.filter(value => value !== memberId);
-        item.waiting = item.waiting.filter(value => value !== memberId);
-        if (registered) promotions += promote(item);
       }
-      return { member_id: memberId, active: false, removed_registrations, removed_waitlist_entries, promotions };
+      return { member_id: memberId, active: false, removed_registrations };
     },
   };
 }

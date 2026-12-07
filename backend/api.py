@@ -37,12 +37,12 @@ def get_event(event_id: Identifier, principal: Member):
 
 @router.post("/events/{event_id}/join", response_model=JoinResponse)
 def join_event(event_id: Identifier, principal: Member):
-    raise NotImplementedError("TODO(yifei): Atomically enforce capacity and FIFO waitlisting")
+    raise NotImplementedError("TODO(yifei): Atomically enforce capacity; reject full events with 409 EVENT_FULL")
 
 
 @router.post("/events/{event_id}/leave", response_model=LeaveResponse)
 def leave_event(event_id: Identifier, principal: Member):
-    raise NotImplementedError("TODO(yifei): Remove signup and atomically promote the FIFO member")
+    raise NotImplementedError("TODO(yifei): Remove signup and release its reserved place")
 
 
 @router.post("/events/{event_id}/attendance", response_model=AttendanceResponse, status_code=201)
@@ -88,4 +88,4 @@ def add_member(body: MemberCreate, principal: Officer):
 
 @router.post("/members/{member_id}/inactivate", response_model=InactivateResponse)
 def inactivate_member(member_id: Identifier, principal: Officer):
-    raise NotImplementedError("TODO(yifei): Inactivate, remove signups, promote FIFO, preserve history")
+    raise NotImplementedError("TODO(yifei): Inactivate, remove signups, preserve history")

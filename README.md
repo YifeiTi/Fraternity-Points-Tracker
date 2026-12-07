@@ -1,7 +1,7 @@
 # Event Point Tracker
 
 A fraternity chapter points and attendance tracker for the CS 1660/2060 cloud
-computing final project. Members join events, enter FIFO waitlists, and view points,
+computing final project. Members join events with available capacity and view points,
 award history, and leaderboards. Officers create events, record attendance, award
 points, and manage chapter membership.
 
@@ -12,8 +12,8 @@ and [AI usage log](docs/AI_USAGE.md) describe the contract and ownership boundar
 
 ## What works now
 
-- A standalone browser demo with member/officer sign-in, events, join/leave and
-  waitlist promotion, points/history, both leaderboard views, and officer forms.
+- A standalone browser demo with member/officer sign-in, events, capacity-limited join/leave,
+  points/history, both leaderboard views, and officer forms.
 - FastAPI `/health`, request/response models, validation, consistent errors, and
   role guards. Business routes and Cognito authentication are explicit stubs.
 - A non-root backend image, DynamoDB Local Compose configuration, API-only seed
@@ -42,8 +42,8 @@ member view, or Alex for officer tools. All records are fictional and held in th
 current browser tab. Signing out preserves demo data; refreshing the browser
 resets it.
 
-Try joining the full community service event as Jordan, then sign out and sign in
-as Alex. Inactivate `member-casey` in Officer tools to see the next member promoted.
+The full community service event shows **Event full**. Sign in as Alex and
+inactivate `member-casey` to free a place, then sign in as Jordan and join it.
 The leaderboard displays member IDs for officer forms. Demo identities are not
 Cognito identities and must not be used as real tokens.
 
@@ -150,7 +150,7 @@ Yifei's implementation points:
    mapping, and member/role/activity resolution. No validation design is supplied.
 2. `backend/api.py`: replace `TODO(yifei)` stubs with calls to your persistence
    layer. Choose DynamoDB keys, GSIs, access patterns, transactions, and cursor
-   encoding yourself. Enforce capacity, FIFO promotion, and award uniqueness
+   encoding yourself. Enforce capacity and award uniqueness
    atomically across requests.
 3. `backend/settings.py`: add table configuration after choosing the data model.
 4. `frontend/src/auth.ts`: connect sign-in, sign-out, session, and token refresh
@@ -191,8 +191,8 @@ $env:SEED_MEMBER_3_TOKEN = Read-Host 'Third test member access token' -MaskInput
 script. The seed creates fictional chapter records linked to those test accounts;
 it does not create Cognito accounts. Each member joins using their own token so
 attendance remains restricted to registered members. The first two members attend
-and receive separate event awards; the third is waitlisted and receives an
-independent award.
+and receive separate event awards; the third receives an independent award
+without registering for the full event.
 
 The script stops on failures and does not retry non-idempotent writes. Earlier
 writes may remain after an error. Use a fresh test environment or inspect existing
@@ -269,8 +269,9 @@ and points are now separate operations.
 
 Scaffolding checks: 33 backend tests, 4 seed tests, 17 frontend tests, Vite production
 build, Compose configuration validation, and actionlint workflow validation passed.
-Browser checks covered demo login, dashboard rendering, joining a full event,
-inactivation with promotion, and semester rankings.
+The original scaffold browser checks are recorded in the AI usage log. The
+current registration flow disables joining full events and requires a new join
+after a place opens.
 
 Docker image build/runtime verification remains outstanding because Docker Desktop's
 Linux engine was stopped. AWS end-to-end tests and Terraform validate/plan remain

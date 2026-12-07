@@ -31,11 +31,11 @@ def test_seed_joins_as_members_and_records_attendance_as_officer():
             if path == "/events" and method == "POST":
                 return {"event_id": "event-seed"}
             if path.endswith("/join"):
-                return {"status": "waitlisted" if token.endswith("3") else "registered"}
+                return {"status": "registered"}
             return {}
     seed.apply_seed(FakeClient(), credentials())
     joins = [call for call in calls if call[1].endswith("/join")]
-    assert [call[2] for call in joins] == ["test-member-1", "test-member-2", "test-member-3"]
+    assert [call[2] for call in joins] == ["test-member-1", "test-member-2"]
     attendance = [call for call in calls if call[1].endswith("/attendance")]
     assert len(attendance) == 2 and all(call[2] == "test-officer" for call in attendance)
 

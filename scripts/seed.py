@@ -72,8 +72,8 @@ def dry_run():
         print(f"GET /members/me/points: verify member {index} using {item['token_env']}")
     print("POST /events: Demo service project (capacity 2)")
     print("POST /events: Demo chapter meeting (capacity 10)")
-    print("POST /events/{service_event_id}/join: each of 3 members using their own token")
-    print("Expected: first 2 registered; third waitlisted")
+    print("POST /events/{service_event_id}/join: first 2 members using their own token")
+    print("Expected: 2 registered; event is full")
     print("POST /events/{service_event_id}/attendance: first 2 members, using officer token")
     print("POST /members/{member_id}/points: one event point for each attending member")
     print("POST /members/{third_member_id}/points: 2 independent service points, no event")
@@ -105,16 +105,15 @@ def apply_seed(client: Client, environ=os.environ):
     client.request("POST", "/events", officer, {"name": "Demo chapter meeting", "starts_at": starts_at, "capacity": 10})
     event_id = service["event_id"]
     event_path = "/events/" + quote(event_id, safe="")
-    for index, (member_id, token) in enumerate(members):
+    for member_id, token in members[:2]:
         joined = client.request("POST", event_path + "/join", token)
-        expected = "registered" if index < 2 else "waitlisted"
-        if joined["status"] != expected:
+        if joined["status"] != "registered":
             raise SeedError("Unexpected signup status; inspect concurrent changes before continuing")
     for member_id, _ in members[:2]:
         client.request("POST", event_path + "/attendance", officer, {"member_id": member_id})
         client.request("POST", "/members/" + quote(member_id, safe="") + "/points", officer, {"amount": 1, "reason": "Demo service attendance award", "event_id": event_id})
     client.request("POST", "/members/" + quote(members[2][0], safe="") + "/points", officer, {"amount": 2, "reason": "Demo independent service", "event_id": None})
-    print("Seed complete: 3 members, 2 events, 2 attendance records, 3 awards, and 1 waitlisted member.")
+    print("Seed complete: 3 members, 2 events, 2 registrations, 2 attendance records, and 3 awards.")
 
 
 def main(argv=None) -> int:

@@ -34,3 +34,19 @@ inspection covered the member dashboard, full-event waitlisting, officer
 inactivation with promotion, and semester leaderboard. Docker build/runtime and
 AWS/Terraform integration were not executed: Docker Desktop's Linux engine is
 stopped and student-owned infrastructure/auth/persistence are not implemented.
+
+## 2026-12-07 — Remove waitlist functionality
+
+At Yifei's request, removed waitlist state, response fields, promotion behavior,
+UI controls/counts, and seed expectations from `backend/api.py`,
+`backend/schemas.py`, `frontend/src/types.ts`, `frontend/src/api/mock.ts`,
+`frontend/src/App.tsx`, `frontend/src/styles.css`, and `scripts/seed.py`.
+Updated related tests in `frontend/src/api/mock.test.ts` and `scripts/test_seed.py`,
+and the current contract/setup/walkthrough in `docs/API.md`, `README.md`, and
+`docs/architecture.md`. Full events now reject joins with `409 EVENT_FULL` in the
+mock and contract; backend persistence remains a TODO. Open places require an
+explicit new join. Earlier entries above describe historical work, not the current
+feature set. No auth, points, infrastructure, or unrelated features were changed.
+Validation: 37 backend/seed tests and 17 frontend tests passed, along with the Vite
+production build and seed dry run. Regression tests cover full-event rejection,
+explicit joining after a place opens, and history retention after inactivation.

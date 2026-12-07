@@ -32,19 +32,17 @@ class EventCreate(ContractModel):
 class EventResponse(EventCreate):
     event_id: Identifier
     registered_count: int = Field(ge=0)
-    waitlist_count: int = Field(ge=0)
-    registration_status: Literal["registered", "waitlisted"] | None = None
+    registration_status: Literal["registered"] | None = None
 
 
 class JoinResponse(ContractModel):
     event_id: Identifier
-    status: Literal["registered", "waitlisted"]
+    status: Literal["registered"]
 
 
 class LeaveResponse(ContractModel):
     event_id: Identifier
     status: Literal["removed"] = "removed"
-    promotion_occurred: bool
 
 
 class AttendanceCreate(ContractModel):
@@ -88,8 +86,6 @@ class InactivateResponse(ContractModel):
     member_id: Identifier
     active: Literal[False] = False
     removed_registrations: int = Field(ge=0)
-    removed_waitlist_entries: int = Field(ge=0)
-    promotions: int = Field(ge=0)
 
 
 class PointsResponse(ContractModel):

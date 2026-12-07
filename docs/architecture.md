@@ -43,14 +43,15 @@ topology is prescribed here. S3 asset delivery and CloudWatch configuration also
 await the infrastructure implementation. The separate ECR build/push workflow
 belongs to a teammate and is not included.
 
-## Walkthrough: joining a full event
+## Walkthrough: requesting a place at a full event
 
 1. An active member signs in through the frontend's authentication interface.
    Once Yifei connects Cognito, that interface supplies an access token. Today,
    demo mode uses fictional local sessions and does not contact AWS.
-2. The member views an event whose registered count equals its capacity. The UI
-   offers **Join waitlist** and sends `POST /events/{event_id}/join` with the bearer
-   token and no request body.
+2. The UI shows a disabled **Event full** button when capacity is reached. If a
+   member's view is stale and another member takes the last place, clicking
+   **Join event** still sends `POST /events/{event_id}/join` with the bearer token
+   and no request body. The backend must enforce capacity independently of the UI.
 3. API Gateway forwards the request to the FastAPI container. Yifei supplies the
    infrastructure integration and any Gateway throttling.
 4. The backend authentication boundary validates the token and resolves the
@@ -59,24 +60,20 @@ belongs to a teammate and is not included.
    tokens until that boundary is implemented.
 5. Yifei's persistence implementation checks the event and existing signup using
    the chosen DynamoDB access patterns. Missing events yield `404`; duplicate
-   registration or waitlisting yields `409`. Capacity decisions and signup writes
+   registration yields `409`. Capacity decisions and signup writes
    must be concurrency-safe; the scaffold does not choose keys or transaction items.
-6. Because the event is full, the implementation adds the member to the FIFO
-   waitlist and returns `200` with
-   `{"event_id":"example-event","status":"waitlisted"}`. A full event is a
-   successful waitlist outcome, not a capacity error.
-7. The frontend shows **Waitlisted** and refreshes counts. The same behavior is
-   already exercised by the browser-memory mock, independently of the AWS design.
+6. Because the event is full, the implementation returns `409` with
+   `{"error":{"code":"EVENT_FULL","message":"This event is full"}}` and does
+   not create a registration.
+7. The frontend displays the error. The member can refresh the event list to see
+   current counts. The same capacity rule is exercised by the browser-memory mock,
+   independently of the AWS design.
 8. Later, a registered member leaves, or an officer inactivates a registered
-   member. The persistence implementation removes the signup and promotes the
-   earliest active waiting member without exceeding capacity or promoting twice.
-   Inactivation also removes the inactive member's other signups, while preserving
-   attendance and point history.
-9. If the notification integration is enabled, the resulting promotion is handed
-   to Lambda/SNS using the mechanism Yifei chooses. Notification failure must not
-   undo a successful signup or promotion; delivery/retry policy is still a TODO.
-10. CloudWatch receives service logs/metrics once configured. Record outcomes and
-    correlation information without bearer tokens or unnecessary member data.
+   member. The persistence implementation removes the signup and frees a place.
+   Another active member must explicitly join to take it. Inactivation also removes
+   the inactive member's other signups, while preserving attendance and point history.
+9. CloudWatch receives service logs/metrics once configured. Record outcomes and
+   correlation information without bearer tokens or unnecessary member data.
 
 Attendance and awards remain separate officer actions. Recording attendance never
 changes points. Event awards are limited to one point total per member/event;
