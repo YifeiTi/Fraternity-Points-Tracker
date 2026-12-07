@@ -86,3 +86,10 @@ Validation: 49 backend/seed tests, 20 frontend tests, Vite production build, see
 dry run, and Compose config. Browser checks verified wrong-code rejection,
 successful immediate attendance, and officer event creation. Real database
 concurrency still requires Yifei's atomic adapter implementation.
+
+## 2026-12-07 — Terraform directory setup
+
+At Yifei's request, created an empty local `terraform/` directory for student-written
+infrastructure. No Terraform configuration, IAM, table design, or placeholder files
+were generated. Empty directories are not tracked by Git; the directory will become
+part of the repository when student-authored files are added and committed.
