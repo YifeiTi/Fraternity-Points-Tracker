@@ -1,9 +1,10 @@
 # Event Point Tracker
 
 A fraternity chapter points and attendance tracker for the CS 1660/2060 cloud
-computing final project. Members join events with available capacity and view points,
-award history, and leaderboards. Officers create events, record attendance, award
-points, and manage chapter membership.
+computing final project. Members submit an event code to check themselves in and view points,
+award history, and leaderboards. Officers create events with check-in codes, award
+points, and manage chapter membership. Attendance is recorded immediately; there
+is no RSVP step, officer confirmation, or capacity limit.
 
 The target stack is React/Vite, FastAPI on ECS Fargate, DynamoDB, Cognito, S3, API
 Gateway, Lambda, SNS, and CloudWatch, with Terraform and AWS region `us-east-1`.
@@ -12,10 +13,11 @@ and [AI usage log](docs/AI_USAGE.md) describe the contract and ownership boundar
 
 ## What works now
 
-- A standalone browser demo with member/officer sign-in, events, capacity-limited join/leave,
+- A standalone browser demo with member/officer sign-in, event-code self check-in,
   points/history, both leaderboard views, and officer forms.
 - FastAPI `/health`, request/response models, validation, consistent errors, and
-  role guards. Business routes and Cognito authentication are explicit stubs.
+  role guards. Backend event-code validation is implemented behind a storage
+  interface; database operations and Cognito authentication remain explicit stubs.
 - A non-root backend image, DynamoDB Local Compose configuration, API-only seed
   script, and PR-only CI workflow.
 
@@ -42,8 +44,11 @@ member view, or Alex for officer tools. All records are fictional and held in th
 current browser tab. Signing out preserves demo data; refreshing the browser
 resets it.
 
-The full community service event shows **Event full**. Sign in as Alex and
-inactivate `member-casey` to free a place, then sign in as Jordan and join it.
+Try **SERVICE26**, **CHAPTER26**, or **STUDY26** for the built-in demo events.
+A successful check-in immediately shows **Checked in** and increases attendance
+without changing points. An incorrect code is rejected. Alex can create an event
+and set a different code in Officer tools; share it with a member account to try it.
+Codes on real events are private and are never returned in event responses.
 The leaderboard displays member IDs for officer forms. Demo identities are not
 Cognito identities and must not be used as real tokens.
 
@@ -150,8 +155,11 @@ Yifei's implementation points:
    mapping, and member/role/activity resolution. No validation design is supplied.
 2. `backend/api.py`: replace `TODO(yifei)` stubs with calls to your persistence
    layer. Choose DynamoDB keys, GSIs, access patterns, transactions, and cursor
-   encoding yourself. Enforce capacity and award uniqueness
-   atomically across requests.
+   encoding yourself. Implement `AttendanceStore` in `backend/check_in.py` against
+   existing events/attendance: load code hashes, create new events without
+   overwrites, and atomically insert attendance once per member/event. Preserve
+   original timestamps and enforce point-award uniqueness separately. No
+   registrations table is introduced.
 3. `backend/settings.py`: add table configuration after choosing the data model.
 4. `frontend/src/auth.ts`: connect sign-in, sign-out, session, and token refresh
    behind the single `AuthProvider` interface. The HTTP adapter already sends the
@@ -189,10 +197,11 @@ $env:SEED_MEMBER_3_TOKEN = Read-Host 'Third test member access token' -MaskInput
 
 `-MaskInput` requires PowerShell 7.1+. Tokens are never printed or written by the
 script. The seed creates fictional chapter records linked to those test accounts;
-it does not create Cognito accounts. Each member joins using their own token so
-attendance remains restricted to registered members. The first two members attend
-and receive separate event awards; the third receives an independent award
-without registering for the full event.
+it does not create Cognito accounts. The script generates private event codes
+in memory and does not print them. Each of the first two members submits the
+service event code using their own token; that records attendance immediately.
+Officers award their points separately. The third member receives an independent
+award without an event attendance record.
 
 The script stops on failures and does not retry non-idempotent writes. Earlier
 writes may remain after an error. Use a fresh test environment or inspect existing
@@ -242,7 +251,8 @@ for the integrations used by CI.
 ```text
 backend/
   main.py, api.py        Active FastAPI app and route stubs
-  schemas.py            Approved JSON request/response models
+  schemas.py            JSON request/response models
+  check_in.py           Code validation and event/attendance storage interface
   auth.py, errors.py     Auth boundary, role guards, error handling
   settings.py           Environment configuration
   tests/                Database-independent endpoint tests
@@ -267,13 +277,35 @@ and points are now separate operations.
 
 ## Verification status
 
-Scaffolding checks: 33 backend tests, 4 seed tests, 17 frontend tests, Vite production
-build, Compose configuration validation, and actionlint workflow validation passed.
-The original scaffold browser checks are recorded in the AI usage log. The
-current registration flow disables joining full events and requires a new join
-after a place opens.
-
+The original scaffold checks and later workflow changes are recorded in
+[AI_USAGE.md](docs/AI_USAGE.md). The current workflow is tested for server-side code
+validation, caller identity, duplicate attendance, preservation of timestamps,
+inactivation without history deletion, and code-free event responses.
+The frontend has member code-entry forms and no officer attendance confirmation.
 Docker image build/runtime verification remains outstanding because Docker Desktop's
 Linux engine was stopped. AWS end-to-end tests and Terraform validate/plan remain
 outstanding because the student-owned infrastructure and authentication/persistence
 implementations are not present. No cloud resources were created or changed.
+
+## Check-in model changes and preserving data
+
+The current route is `POST /events/{event_id}/check-in`, with only
+`{"check_in_code":"the-officer-code"}` in the body. Identity comes from the token,
+and `recorded_at` comes from the server. Duplicate attempts return
+`409 ALREADY_CHECKED_IN`; incorrect codes return `403 INVALID_EVENT_CODE`.
+Codes contain 4-64 letters, digits, underscores, or hyphens and are case-sensitive.
+There is no date-based check-in window until one is explicitly defined.
+
+The request/response changes do not migrate your database. Event code verifiers
+are an additive event attribute for your adapter; the existing event and attendance
+tables remain the storage targets. No table, key, migration, or existing record
+was modified. SQL models and migrations are still retained as inactive references.
+Legacy events lacking a configured verifier remain readable and return
+`409 CHECK_IN_UNAVAILABLE` for check-in. An explicit officer setup path for those
+events remains future work; no default code is assigned.
+
+See [model changes and preservation details](docs/architecture.md#model-changes-and-existing-data).
+No attendance is synthesized from any earlier signup data, and inactive members'
+past attendance and points are retained. Real AWS check-in still needs your Cognito
+implementation and atomic database adapter. In the container, the default adapter
+fails with `501` until that work is complete.

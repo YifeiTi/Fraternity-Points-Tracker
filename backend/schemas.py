@@ -1,5 +1,5 @@
 from typing import Annotated, Generic, Literal, TypeVar
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")]
 ShortText = Annotated[str, Field(min_length=1, max_length=200)]
@@ -23,33 +23,39 @@ class HealthResponse(ContractModel):
     status: Literal["ok"] = "ok"
 
 
-class EventCreate(ContractModel):
+class EventDetails(ContractModel):
     name: ShortText
     starts_at: AwareDatetime
-    capacity: PositiveAmount
 
 
-class EventResponse(EventCreate):
+class CodeInput(ContractModel):
+    check_in_code: SecretStr = Field(min_length=4, max_length=64)
+
+    @field_validator("check_in_code")
+    @classmethod
+    def valid_code(cls, value: SecretStr):
+        import re
+        if not re.fullmatch(r"[A-Za-z0-9_-]{4,64}", value.get_secret_value()):
+            raise ValueError("Code must contain 4-64 letters, digits, underscores, or hyphens")
+        return value
+
+
+class EventCreate(EventDetails, CodeInput):
+    pass
+
+
+class EventResponse(EventDetails):
     event_id: Identifier
-    registered_count: int = Field(ge=0)
-    registration_status: Literal["registered"] | None = None
+    attendance_count: int = Field(ge=0)
+    checked_in: bool
 
 
-class JoinResponse(ContractModel):
-    event_id: Identifier
-    status: Literal["registered"]
+class CheckInRequest(CodeInput):
+    pass
 
 
-class LeaveResponse(ContractModel):
-    event_id: Identifier
-    status: Literal["removed"] = "removed"
-
-
-class AttendanceCreate(ContractModel):
+class AttendanceResponse(ContractModel):
     member_id: Identifier
-
-
-class AttendanceResponse(AttendanceCreate):
     event_id: Identifier
     recorded_at: AwareDatetime
 
@@ -85,7 +91,6 @@ class MemberResponse(MemberCreate):
 class InactivateResponse(ContractModel):
     member_id: Identifier
     active: Literal[False] = False
-    removed_registrations: int = Field(ge=0)
 
 
 class PointsResponse(ContractModel):

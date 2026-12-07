@@ -8,39 +8,44 @@ const login = (id: string, officer = false) => { session = { member_id: id, disp
 beforeEach(() => { login('member-jordan'); api = createMockApi(() => session, () => new Date('2026-12-04T17:00:00Z')); });
 
 describe('approved demo rules', () => {
-  it('rejects full events and requires a fresh join after a place opens', async () => {
-    await expect(api.joinEvent('event-service')).rejects.toMatchObject({ status: 409, code: 'EVENT_FULL' });
-    expect(await api.getEvent('event-service')).toMatchObject({ registered_count: 2, registration_status: null });
-    await expect(api.leaveEvent('event-service')).rejects.toMatchObject({ status: 409, code: 'NOT_JOINED' });
-    login('member-casey');
-    expect(await api.leaveEvent('event-service')).toEqual({ event_id: 'event-service', status: 'removed' });
-    login('member-jordan');
-    expect(await api.getEvent('event-service')).toMatchObject({ registered_count: 1, registration_status: null });
-    expect((await api.joinEvent('event-service')).status).toBe('registered');
-    await expect(api.joinEvent('event-service')).rejects.toMatchObject({ status: 409, code: 'ALREADY_JOINED' });
+  it('checks in the authenticated member immediately, without changing points', async () => {
+    const before = await api.points();
+    const record = await api.checkIn('event-service', 'SERVICE26');
+    expect(record).toMatchObject({ member_id: 'member-jordan', event_id: 'event-service' });
+    expect(await api.getEvent('event-service')).toMatchObject({ attendance_count: 1, checked_in: true });
+    expect(await api.points()).toEqual(before);
+    await expect(api.checkIn('event-service', 'SERVICE26')).rejects.toMatchObject({ status: 409, code: 'ALREADY_CHECKED_IN' });
+    expect((await api.getEvent('event-service')).attendance_count).toBe(1);
   });
-  it('removes inactive signups, frees capacity, and keeps points/history', async () => {
-    await expect(api.joinEvent('event-service')).rejects.toMatchObject({ status: 409, code: 'EVENT_FULL' });
-    login('officer-alex', true);
-    const before = await api.points('member-casey');
-    const result = await api.inactivateMember('member-casey');
-    expect(result).toEqual({ member_id: 'member-casey', active: false, removed_registrations: 2 });
-    expect(await api.points('member-casey')).toEqual(before);
-    expect((await api.history('member-casey')).items.length).toBeGreaterThan(0);
-    expect((await api.leaderboard({ scope: 'all_time' })).items.find(row => row.member_id === 'member-casey')?.active).toBe(false);
-    login('member-casey');
-    await expect(api.joinEvent('event-study')).rejects.toMatchObject({ status: 403 });
-    login('member-jordan');
-    expect(await api.getEvent('event-service')).toMatchObject({ registered_count: 1, registration_status: null });
-    expect((await api.joinEvent('event-service')).status).toBe('registered');
+  it('rejects invalid codes and missing events without recording attendance', async () => {
+    await expect(api.checkIn('event-service', 'WRONG26')).rejects.toMatchObject({ status: 403, code: 'INVALID_EVENT_CODE' });
+    await expect(api.checkIn('missing', 'SERVICE26')).rejects.toMatchObject({ status: 404 });
+    expect((await api.getEvent('event-service')).attendance_count).toBe(0);
   });
-  it('records attendance without awarding points and disallows walk-ins', async () => {
+  it('preserves attendance and points when a member becomes inactive', async () => {
+    await api.checkIn('event-service', 'SERVICE26');
     login('officer-alex', true);
-    const before = await api.points('member-casey');
-    await api.recordAttendance('event-service', 'member-casey');
-    expect(await api.points('member-casey')).toEqual(before);
-    await expect(api.recordAttendance('event-service', 'member-casey')).rejects.toMatchObject({ status: 409 });
-    await expect(api.recordAttendance('event-service', 'member-jordan')).rejects.toMatchObject({ status: 409 });
+    const before = await api.points('member-jordan');
+    expect(await api.inactivateMember('member-jordan')).toEqual({ member_id: 'member-jordan', active: false });
+    expect(await api.points('member-jordan')).toEqual(before);
+    expect((await api.getEvent('event-service')).attendance_count).toBe(1);
+    login('member-jordan');
+    await expect(api.checkIn('event-study', 'STUDY26')).rejects.toMatchObject({ status: 403 });
+  });
+  it('sets a code at creation without exposing it in event responses', async () => {
+    login('officer-alex', true);
+    const created = await api.createEvent({ name: 'Service', starts_at: '2026-12-10T18:00:00Z', check_in_code: 'NEWCODE26' });
+    expect(created).not.toHaveProperty('check_in_code');
+    expect(JSON.stringify(await api.listEvents())).not.toContain('NEWCODE26');
+    login('member-casey');
+    await api.checkIn(created.event_id, 'NEWCODE26');
+  });
+  it('accepts distinct members without a capacity limit', async () => {
+    for (const memberId of ['member-jordan', 'member-casey', 'member-taylor', 'officer-alex']) {
+      login(memberId, memberId === 'officer-alex');
+      await api.checkIn('event-service', 'SERVICE26');
+    }
+    expect((await api.getEvent('event-service')).attendance_count).toBe(4);
   });
   it('enforces one point per member/event while allowing repeated eventless awards', async () => {
     login('officer-alex', true);

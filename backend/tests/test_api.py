@@ -38,23 +38,21 @@ def test_member_cannot_read_other_members_or_write(app, client):
     sign_in(app, "member")
     assert client.get("/members/another/points").status_code == 403
     assert client.get("/members/another/history").status_code == 403
-    assert client.post("/events", json={"name": "Meeting", "starts_at": "2026-12-10T18:00:00Z", "capacity": 10}).status_code == 403
+    assert client.post("/events", json={"name": "Meeting", "starts_at": "2026-12-10T18:00:00Z", "check_in_code": "DEMO1234"}).status_code == 403
     # Proves 'me' does not resolve as an officer-only member ID.
     assert client.get("/members/me/points").status_code == 501
 
 
-def test_inactive_member_cannot_join(app, client):
+def test_inactive_member_cannot_check_in(app, client):
     sign_in(app, active=False)
-    assert client.post("/events/event-test/join").status_code == 403
+    assert client.post("/events/event-test/check-in", json={"check_in_code": "DEMO1234"}).status_code == 403
 
 
 ENDPOINTS = [
     ("GET", "/events", None),
-    ("POST", "/events", {"name": "Meeting", "starts_at": "2026-12-10T18:00:00Z", "capacity": 10}),
+    ("POST", "/events", {"name": "Meeting", "starts_at": "2026-12-10T18:00:00Z", "check_in_code": "DEMO1234"}),
     ("GET", "/events/event-test", None),
-    ("POST", "/events/event-test/join", None),
-    ("POST", "/events/event-test/leave", None),
-    ("POST", "/events/event-test/attendance", {"member_id": "member-test"}),
+    ("POST", "/events/event-test/check-in", {"check_in_code": "DEMO1234"}),
     ("POST", "/members/member-test/points", {"amount": 1, "reason": "Service", "event_id": "event-test"}),
     ("GET", "/members/me/points", None),
     ("GET", "/members/me/history", None),
@@ -102,7 +100,7 @@ def test_bad_pagination_or_semester_selection(app, client, query):
 
 def test_naive_event_time_and_malformed_json(app, client):
     sign_in(app)
-    assert client.post("/events", json={"name": "Meeting", "starts_at": "2026-12-10T18:00:00", "capacity": 1}).status_code == 400
+    assert client.post("/events", json={"name": "Meeting", "starts_at": "2026-12-10T18:00:00", "check_in_code": "DEMO1234"}).status_code == 400
     assert client.post("/events", content="{broken", headers={"Content-Type": "application/json"}).status_code == 400
 
 
@@ -125,7 +123,7 @@ def test_error_envelopes_and_no_internal_leak(app, client):
 
 def test_openapi_matches_normalized_validation(client):
     schema = client.get("/openapi.json").json()
-    assert len(schema["paths"]) == 13
+    assert len(schema["paths"]) == 11
     assert "422" not in schema["paths"]["/events"]["post"]["responses"]
     assert schema["paths"]["/events"]["post"]["responses"]["400"]
 

@@ -3,19 +3,17 @@
 Status: **Approved for scaffolding by Yifei on 2026-12-04.** Paths are relative
 to the configured API base URL. Payload details below make the approved behavior
 concrete without specifying storage keys or Cognito validation.
-Updated 2026-12-07 at Yifei's request: registration is limited to available capacity.
+Updated 2026-12-07: members self check in using event codes; capacity limits removed.
 
 ## Endpoint contract
 
 | Method | Path | Auth required | One-line description | Error cases |
 | --- | --- | --- | --- | --- |
 | GET | `/health` | none | Report that the API process is running, without checking AWS dependencies. | None of the listed application errors. |
-| GET | `/events` | member | List events with capacity and registration counts. | 400 invalid query; 401; 403; 429 |
-| POST | `/events` | officer | Create an event with a name, scheduled time, and positive capacity. | 400 invalid event data; 401; 403; 429 |
-| GET | `/events/{event_id}` | member | Get event details and the caller's registration status. | 400 malformed identifier; 401; 403; 404 event not found; 429 |
-| POST | `/events/{event_id}/join` | member | Register the caller if space exists; reject registration when the event is full. | 400 malformed identifier; 401; 403; 404 event not found; 409 already registered or event full; 429 |
-| POST | `/events/{event_id}/leave` | member | Remove the caller's registration and free a place. | 400 malformed identifier; 401; 403; 404 event not found; 409 caller is not registered; 429 |
-| POST | `/events/{event_id}/attendance` | officer | Record a registered member's attendance without awarding points; walk-ins are not allowed. | 400 invalid attendance data; 401; 403; 404 event or member not found; 409 attendance already recorded or member not registered; 429 |
+| GET | `/events` | member | List events with attendance counts and the caller's check-in status. | 400 invalid query; 401; 403; 429 |
+| POST | `/events` | officer | Create an event with a name, scheduled time, and private check-in code. | 400 invalid event data; 401; 403; 429 |
+| GET | `/events/{event_id}` | member | Get event details and the caller's check-in status. | 400 malformed identifier; 401; 403; 404 event not found; 429 |
+| POST | `/events/{event_id}/check-in` | member | Validate the event code and immediately record attendance for the authenticated member. | 400 malformed identifier or code/body; 401; 403 inactive member or incorrect code; 404 event not found; 409 already checked in or code not configured; 429 |
 | POST | `/members/{member_id}/points` | officer | Award points with a reason and optional event reference, limited to one point total per member per event. | 400 invalid award data or event-linked amount other than 1; 401; 403; 404 member or referenced event not found; 409 member inactive or member already awarded a point for this event; 429 |
 | GET | `/members/me/points` | member | Get the authenticated member's total points. | 401; 403; 429 |
 | GET | `/members/me/history` | member | List the authenticated member's point awards with amounts, reasons, timestamps, and event references when present. | 400 invalid query; 401; 403; 429 |
@@ -23,7 +21,7 @@ Updated 2026-12-07 at Yifei's request: registration is limited to available capa
 | GET | `/members/{member_id}/history` | officer | List a specified member's point awards, including an inactive member's retained history. | 400 invalid query or malformed identifier; 401; 403; 404 member not found; 429 |
 | GET | `/leaderboard` | member | List all-time or semester point totals counted by award date, including inactive members, descending by points and alphabetically for ties. | 400 invalid scope or semester selection; 401; 403; 429 |
 | POST | `/members` | officer | Add a chapter member record using an identity reference and display name. | 400 invalid member data; 401; 403; 409 member already exists; 429 |
-| POST | `/members/{member_id}/inactivate` | officer | Mark a member inactive and remove their registrations while retaining historical records. | 400 malformed identifier; 401; 403; 404 member not found; 409 member already inactive; 429 |
+| POST | `/members/{member_id}/inactivate` | officer | Mark a member inactive, blocking future check-ins while preserving attendance and point history. | 400 malformed identifier; 401; 403; 404 member not found; 409 member already inactive; 429 |
 
 ## Shared semantics
 
@@ -38,13 +36,11 @@ Updated 2026-12-07 at Yifei's request: registration is limited to available capa
   query parameters, or identifiers. The future FastAPI scaffold should normalize
   request validation failures to `400` rather than its default `422`.
 - `404` means a referenced resource does not exist. `409` means the request
-  conflicts with the current resource state. Joining a full event returns
-  `409 EVENT_FULL` without creating a registration. A member can try again after
-  a place opens. An already registered caller receives `409 ALREADY_JOINED`.
-- Success statuses: `201` for creating an event, member, attendance
-  record, or point award; `200` for reads, joining, leaving, and inactivation.
-  Health returns `{"status":"ok"}`. Joining returns `registered`;
-  leaving confirms removal.
+  conflicts with the current resource state. Duplicate attendance returns
+  `409 ALREADY_CHECKED_IN`; an event without a configured code returns
+  `409 CHECK_IN_UNAVAILABLE`. Incorrect codes return `403 INVALID_EVENT_CODE`.
+- Success statuses: `201` for creating an event, member, attendance record, or
+  point award; `200` for reads and inactivation. Health returns `{"status":"ok"}`.
 - Application error shape:
   `{"error":{"code":"EVENT_NOT_FOUND","message":"Event not found"}}`.
   Codes are stable machine-readable strings; messages contain no secrets or
@@ -60,12 +56,11 @@ Updated 2026-12-07 at Yifei's request: registration is limited to available capa
 
 ## Decisions supplied by Yifei — updated 2026-12-07
 
-- Registration requires an available place. Inactive members cannot register.
-  Leaving or inactivation releases places; other members must explicitly join
-  to take them. Inactivation removes the member's existing registrations while
-  retaining the chapter member record, attendance history, and point history.
-- No walk-ins. Attendance is recorded for registered members. Recording attendance
-  is an officer duty and does not award points.
+- Officers create events and set a code. Active members submit the code to check
+  themselves in immediately. Identity comes only from the authenticated account.
+  There is no RSVP, reservation, join/leave, or officer-confirmation step and no
+  capacity limit. Inactivation preserves all existing attendance and award history.
+- Recording attendance does not award points. Officers award points separately.
 - An officer can award at most **one point total per member per event**, across
   all officers and requests. An event-linked award must have amount `1`; another
   award for that member/event conflicts with the existing award. Awards without
@@ -101,7 +96,7 @@ Updated 2026-12-07 at Yifei's request: registration is limited to available capa
 ## JSON payloads and pagination
 
 Bodies reject unknown fields. Names, identity references, and reasons are trimmed,
-nonempty strings of at most 200 characters. Capacity and point amounts are positive
+nonempty strings of at most 200 characters. Point amounts are positive
 integers (booleans are not numbers). Timestamps use ISO 8601 with a UTC offset.
 The backend generates IDs, `recorded_at`, and `awarded_at`; clients cannot backdate
 awards. A successful member creation sets `active` to `true`.
@@ -109,20 +104,18 @@ awards. A successful member creation sets `active` to `true`.
 | Operation | Request body or query | Success body |
 | --- | --- | --- |
 | Health | None | `{status: "ok"}` |
-| Create event | `{name, starts_at, capacity}` | Event |
+| Create event | `{name, starts_at, check_in_code}` | Event |
 | List/get event | List pagination / path ID | Page of Event / Event |
-| Join | No body | `{event_id, status: "registered"}` |
-| Leave | No body | `{event_id, status: "removed"}` |
-| Record attendance | `{member_id}` | `{event_id, member_id, recorded_at}` |
+| Self check-in | `{check_in_code}`; no member ID | `{event_id, member_id, recorded_at}` |
 | Award points | `{amount, reason, event_id?: string or null}` | Award |
 | Member points | Path or authenticated member | `{member_id, total_points}` |
 | Member history | List pagination | Page of Award, newest award first; award ID breaks timestamp ties |
 | Leaderboard | List pagination, `scope=all_time` (default) or `scope=semester&term=winter\|spring&year=YYYY` | Page of `{member_id, display_name, active, total_points}` |
 | Add member | `{identity_reference, display_name}` | `{member_id, identity_reference, display_name, active}` |
-| Inactivate member | No body | `{member_id, active: false, removed_registrations}` |
+| Inactivate member | No body | `{member_id, active: false}` |
 
-- **Event:** `{event_id, name, starts_at, capacity, registered_count,
-  registration_status}`. The caller's status is `registered` or `null`.
+- **Event:** `{event_id, name, starts_at, attendance_count, checked_in}`. `checked_in` is
+  a boolean for the authenticated caller; counts reflect actual attendance.
   Event lists sort by `starts_at` ascending, then event ID.
 - **Award:** `{award_id, member_id, amount, reason, event_id, awarded_at}`.
   An eventless award has `event_id: null`.
@@ -144,10 +137,32 @@ awards. A successful member creation sets `active` to `true`.
   does not prescribe any of them.
 - `TODO(yifei)`: Implement Cognito JWT validation, caller-to-member mapping, and
   role enforcement behind an authentication interface.
-- `TODO(yifei)`: Implement concurrency-safe capacity enforcement so simultaneous
-  joins/leaves cannot overbook an event. Use the approved eligibility/inactivation
-  rules and reject full events with `409 EVENT_FULL`.
-- `TODO(yifei)`: Define retry/idempotency behavior for attendance and point awards
-  before clients or seed scripts retry writes automatically.
+- `TODO(yifei)`: Implement `AttendanceStore` in `backend/check_in.py` against your
+  existing event and attendance storage. A unique atomic insert must reject an
+  existing member/event attendance pair, preserve its timestamp, and update the
+  attendance count only once. Recheck event existence, member activity, and the
+  expected code hash at commit time. The scaffold implements code validation, not
+  DynamoDB transactions or keys.
+- `TODO(yifei)`: Define retry/idempotency behavior for point awards. Duplicate
+  check-ins return `409` and never overwrite earlier attendance.
 - No Terraform, ECS/Fargate, networking, security groups, or IAM design is included
   in this draft.
+
+## Code handling and data preservation
+
+`check_in_code` is required when creating an event or checking in: 4-64 ASCII
+letters, digits, underscores, or hyphens, case-sensitive. Codes are submitted in
+JSON over HTTPS, never URL parameters. No code, hash, member ID input, or client
+timestamp is accepted beyond the documented request fields. Codes/hashes are not
+returned in create/list/get event responses. Request bodies must not be logged;
+Gateway throttling remains infrastructure work.
+
+The backend hashes newly configured codes using salted PBKDF2-SHA256 and compares
+the submitted code on the server. `SecretStr` redacts model representations.
+Members cannot supply another member's ID or backdate attendance. No check-in
+window is inferred from `starts_at`; this contract does not yet define expiry.
+
+Existing database tables, keys, SQL models, Alembic migrations, and records are
+unchanged. No registrations table or migration is introduced. See
+[architecture.md](architecture.md#model-changes-and-existing-data) for the additive
+adapter changes and treatment of legacy events without a configured code.

@@ -82,7 +82,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .event-info small { color: var(--muted); }
 .event-action { display: flex; gap: 12px; align-items: center; }
 .badge { display: inline-block; border-radius: 5px; padding: 5px 9px; background: #eef2f0; color: #3c5a4f; font-size: .8rem; text-transform: capitalize; }
-.badge.registered { background: #e1f0e8; color: #235c3f; }
+.badge.checked-in { background: #e1f0e8; color: #235c3f; }
 .notice { padding: 14px 18px; background: #e1f0e8; border: 1px solid #b7d8c5; color: #235c3f; border-radius: 7px; margin-bottom: 20px; overflow-wrap: anywhere; }
 .notice.error { background: #fff0f0; border-color: #e5bbbb; color: #8a262d; }
 .table-scroll { overflow-x: auto; }

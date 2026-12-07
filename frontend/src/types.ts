@@ -1,12 +1,11 @@
 export type Role = 'member' | 'officer';
-export type Registration = 'registered';
 export interface Session { member_id: string; display_name: string; role: Role }
 export interface Page<T> { items: T[]; next_cursor: string | null }
 export interface PageQuery { limit?: number; cursor?: string }
-export interface EventInput { name: string; starts_at: string; capacity: number }
+export interface EventInput { name: string; starts_at: string }
+export interface EventCreate extends EventInput { check_in_code: string }
 export interface ChapterEvent extends EventInput {
-  event_id: string; registered_count: number;
-  registration_status: Registration | null;
+  event_id: string; attendance_count: number; checked_in: boolean;
 }
 export interface AwardInput { amount: number; reason: string; event_id?: string | null }
 export interface Award extends AwardInput { award_id: string; member_id: string; awarded_at: string; event_id: string | null }
@@ -16,14 +15,12 @@ export interface Points { member_id: string; total_points: number }
 export interface LeaderboardEntry extends Points { display_name: string; active: boolean }
 export interface LeaderboardQuery extends PageQuery { scope: 'all_time' | 'semester'; term?: 'winter' | 'spring'; year?: number }
 export interface Attendance { event_id: string; member_id: string; recorded_at: string }
-export interface Inactivation { member_id: string; active: false; removed_registrations: number }
+export interface Inactivation { member_id: string; active: false }
 export interface TrackerApi {
   listEvents(query?: PageQuery): Promise<Page<ChapterEvent>>;
   getEvent(id: string): Promise<ChapterEvent>;
-  createEvent(body: EventInput): Promise<ChapterEvent>;
-  joinEvent(id: string): Promise<{ event_id: string; status: Registration }>;
-  leaveEvent(id: string): Promise<{ event_id: string; status: 'removed' }>;
-  recordAttendance(id: string, memberId: string): Promise<Attendance>;
+  createEvent(body: EventCreate): Promise<ChapterEvent>;
+  checkIn(id: string, code: string): Promise<Attendance>;
   awardPoints(memberId: string, body: AwardInput): Promise<Award>;
   points(memberId?: string): Promise<Points>;
   history(memberId?: string, query?: PageQuery): Promise<Page<Award>>;

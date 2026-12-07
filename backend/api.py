@@ -2,10 +2,11 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from backend.auth import Principal, require_member, require_officer
+from backend.check_in import AttendanceStore, get_attendance_store, create_event_record, check_in_member
 from backend.schemas import (
-    AttendanceCreate, AttendanceResponse, AwardCreate, AwardResponse, ErrorResponse,
+    CheckInRequest, AttendanceResponse, AwardCreate, AwardResponse, ErrorResponse,
     EventCreate, EventResponse, HealthResponse, Identifier, InactivateResponse,
-    JoinResponse, LeaderboardEntry, LeaderboardQuery, LeaveResponse, MemberCreate,
+    LeaderboardEntry, LeaderboardQuery, MemberCreate,
     MemberResponse, Page, PageQuery, PointsResponse,
 )
 
@@ -26,28 +27,19 @@ def list_events(principal: Member, query: Pagination):
 
 
 @router.post("/events", response_model=EventResponse, status_code=201)
-def create_event(body: EventCreate, principal: Officer):
-    raise NotImplementedError("TODO(yifei): Create event with the approved DynamoDB keys")
+def create_event(body: EventCreate, principal: Officer, store: Annotated[AttendanceStore, Depends(get_attendance_store)]):
+    return create_event_record(body, store)
 
 
 @router.get("/events/{event_id}", response_model=EventResponse)
 def get_event(event_id: Identifier, principal: Member):
-    raise NotImplementedError("TODO(yifei): Load event and caller registration from DynamoDB")
+    raise NotImplementedError("TODO(yifei): Load event and caller attendance from DynamoDB")
 
 
-@router.post("/events/{event_id}/join", response_model=JoinResponse)
-def join_event(event_id: Identifier, principal: Member):
-    raise NotImplementedError("TODO(yifei): Atomically enforce capacity; reject full events with 409 EVENT_FULL")
-
-
-@router.post("/events/{event_id}/leave", response_model=LeaveResponse)
-def leave_event(event_id: Identifier, principal: Member):
-    raise NotImplementedError("TODO(yifei): Remove signup and release its reserved place")
-
-
-@router.post("/events/{event_id}/attendance", response_model=AttendanceResponse, status_code=201)
-def record_attendance(event_id: Identifier, body: AttendanceCreate, principal: Officer):
-    raise NotImplementedError("TODO(yifei): Record registered member attendance without points")
+@router.post("/events/{event_id}/check-in", response_model=AttendanceResponse, status_code=201)
+def check_in(event_id: Identifier, body: CheckInRequest, principal: Member,
+             store: Annotated[AttendanceStore, Depends(get_attendance_store)]):
+    return check_in_member(event_id, body, principal.member_id, store)
 
 
 # Keep literal 'me' paths before parameterized member paths.
@@ -88,4 +80,4 @@ def add_member(body: MemberCreate, principal: Officer):
 
 @router.post("/members/{member_id}/inactivate", response_model=InactivateResponse)
 def inactivate_member(member_id: Identifier, principal: Officer):
-    raise NotImplementedError("TODO(yifei): Inactivate, remove signups, preserve history")
+    raise NotImplementedError("TODO(yifei): Inactivate member without deleting attendance or point history")

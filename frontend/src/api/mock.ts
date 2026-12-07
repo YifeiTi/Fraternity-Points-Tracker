@@ -2,7 +2,7 @@
 import type { Attendance, Award, ChapterEvent, EventInput, Member, Page, PageQuery, Session, TrackerApi } from '../types';
 import { ApiError } from './http';
 
-type DemoEvent = EventInput & { event_id: string; registered: string[] };
+type DemoEvent = EventInput & { event_id: string; check_in_code: string };
 const fail = (status: number, code: string, message: string): never => { throw new ApiError(status, code, message); };
 const text = (value: string) => typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 200;
 
@@ -23,9 +23,9 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
     { member_id: 'member-sam', display_name: 'Sam Chen', identity_reference: 'demo-sam', active: false },
   ];
   const events: DemoEvent[] = [
-    { event_id: 'event-service', name: 'Community service morning', starts_at: new Date(now().getTime() + 2 * 86400000).toISOString(), capacity: 2, registered: ['member-casey', 'member-taylor'] },
-    { event_id: 'event-chapter', name: 'Weekly chapter meeting', starts_at: new Date(now().getTime() + 4 * 86400000).toISOString(), capacity: 30, registered: ['member-jordan', 'member-casey'] },
-    { event_id: 'event-study', name: 'Study night', starts_at: new Date(now().getTime() + 6 * 86400000).toISOString(), capacity: 12, registered: [] },
+    { event_id: 'event-service', name: 'Community service morning', starts_at: new Date(now().getTime() + 2 * 86400000).toISOString(), check_in_code: 'SERVICE26' },
+    { event_id: 'event-chapter', name: 'Weekly chapter meeting', starts_at: new Date(now().getTime() + 4 * 86400000).toISOString(), check_in_code: 'CHAPTER26' },
+    { event_id: 'event-study', name: 'Study night', starts_at: new Date(now().getTime() + 6 * 86400000).toISOString(), check_in_code: 'STUDY26' },
   ];
   const awards: Award[] = members.flatMap((member, index) => [
     { award_id: `award-winter-${index}`, member_id: member.member_id, amount: [12, 10, 12, 8, 6][index], reason: 'Chapter service contributions', event_id: null, awarded_at: `${year}-10-04T16:00:00Z` },
@@ -48,9 +48,9 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
   }
   function visible(item: DemoEvent): ChapterEvent {
     const session = caller();
-    return { event_id: item.event_id, name: item.name, starts_at: item.starts_at, capacity: item.capacity,
-      registered_count: item.registered.length,
-      registration_status: item.registered.includes(session.member_id) ? 'registered' : null };
+    return { event_id: item.event_id, name: item.name, starts_at: item.starts_at,
+      attendance_count: attendance.filter(row => row.event_id === item.event_id).length,
+      checked_in: attendance.some(row => row.event_id === item.event_id && row.member_id === session.member_id) };
   }
   function page<T>(items: T[], query: PageQuery = {}, filter: string): Page<T> {
     const limit = query.limit ?? 20;
@@ -73,31 +73,17 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
     async getEvent(eventId) { caller(); return visible(event(eventId)); },
     async createEvent(body) {
       caller(true);
-      if (!text(body.name) || !Number.isInteger(body.capacity) || body.capacity < 1 || !Number.isFinite(Date.parse(body.starts_at)) || !/(Z|[+-]\d{2}:\d{2})$/.test(body.starts_at)) fail(400, 'INVALID_REQUEST', 'Supply a name, timezone-aware date, and positive capacity');
-      const created: DemoEvent = { ...body, name: body.name.trim(), event_id: id('event'), registered: [] };
+      if (!/^[A-Za-z0-9_-]{4,64}$/.test(body.check_in_code) || !text(body.name) || !Number.isFinite(Date.parse(body.starts_at)) || !/(Z|[+-]\d{2}:\d{2})$/.test(body.starts_at)) fail(400, 'INVALID_REQUEST', 'Supply a name, timezone-aware date, and valid code');
+      const created: DemoEvent = { ...body, name: body.name.trim(), event_id: id('event'), check_in_code: body.check_in_code };
       events.push(created);
       return visible(created);
     },
-    async joinEvent(eventId) {
+    async checkIn(eventId, code) {
       const session = caller(), item = event(eventId);
-      if (item.registered.includes(session.member_id)) fail(409, 'ALREADY_JOINED', 'You already joined this event');
-      if (item.registered.length >= item.capacity) fail(409, 'EVENT_FULL', 'This event is full');
-      item.registered.push(session.member_id);
-      return { event_id: eventId, status: 'registered' };
-    },
-    async leaveEvent(eventId) {
-      const session = caller(), item = event(eventId);
-      const registered = item.registered.includes(session.member_id);
-      if (!registered) fail(409, 'NOT_JOINED', 'You have not joined this event');
-      item.registered = item.registered.filter(value => value !== session.member_id);
-      return { event_id: eventId, status: 'removed' };
-    },
-    async recordAttendance(eventId, memberId) {
-      caller(true); member(memberId);
-      const item = event(eventId);
-      if (!item.registered.includes(memberId)) fail(409, 'NOT_REGISTERED', 'Only registered members can attend; no walk-ins');
-      if (attendance.some(row => row.event_id === eventId && row.member_id === memberId)) fail(409, 'ALREADY_RECORDED', 'Attendance already recorded');
-      const record = { event_id: eventId, member_id: memberId, recorded_at: now().toISOString() };
+      if (!/^[A-Za-z0-9_-]{4,64}$/.test(code)) fail(400, 'INVALID_REQUEST', 'Enter a valid event code');
+      if (code !== item.check_in_code) fail(403, 'INVALID_EVENT_CODE', 'Incorrect event code');
+      if (attendance.some(row => row.event_id === eventId && row.member_id === session.member_id)) fail(409, 'ALREADY_CHECKED_IN', 'You have already checked in');
+      const record = { event_id: eventId, member_id: session.member_id, recorded_at: now().toISOString() };
       attendance.push(record);
       return { ...record };
     },
@@ -142,13 +128,7 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
       const selected = member(memberId);
       if (!selected.active) fail(409, 'ALREADY_INACTIVE', 'Member is already inactive');
       selected.active = false;
-      let removed_registrations = 0;
-      for (const item of events) {
-        const registered = item.registered.includes(memberId);
-        if (registered) removed_registrations++;
-        item.registered = item.registered.filter(value => value !== memberId);
-      }
-      return { member_id: memberId, active: false, removed_registrations };
+      return { member_id: memberId, active: false };
     },
   };
 }

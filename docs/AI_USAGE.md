@@ -50,3 +50,39 @@ feature set. No auth, points, infrastructure, or unrelated features were changed
 Validation: 37 backend/seed tests and 17 frontend tests passed, along with the Vite
 production build and seed dry run. Regression tests cover full-event rejection,
 explicit joining after a place opens, and history retention after inactivation.
+
+## 2026-12-07 — Correct workflow to event-code self check-in
+
+Yifei clarified that event codes record attendance immediately for the logged-in
+member, with no RSVP or officer confirmation, and explicitly removed capacity
+limits. Updated areas:
+
+- `backend/api.py`, `backend/schemas.py`: replaced join/leave/officer attendance
+  with member-only `POST /events/{event_id}/check-in`; added private code input,
+  removed capacity/registration fields, and revised inactivation to retain history.
+- `backend/check_in.py`: generated server-side code hashing/verification and an
+  event/attendance storage interface. The interface requires atomic duplicate
+  rejection without replacing prior attendance. Its default database adapter
+  remains a `TODO(yifei)` stub; no database keys or tables are designed here.
+- `backend/tests/test_api.py`, `backend/tests/test_check_in.py`: updated endpoint
+  coverage and added fake-adapter checks for caller identity, wrong/missing codes,
+  legacy events, code-free responses, duplicate timestamp preservation, concurrent
+  duplicate attempts, and removed routes.
+- `frontend/src/types.ts`, `frontend/src/api/http.ts`, `frontend/src/api/mock.ts`,
+  their related test files, `frontend/src/App.tsx`, and `frontend/src/styles.css`:
+  generated code-entry/self check-in UI, officer code setup, attendance counts,
+  revised history-preserving inactivation, and mock/adapter behavior.
+- `scripts/seed.py`, `scripts/test_seed.py`: seed via member-authenticated code
+  check-in with randomly generated codes held in memory; no officer attendance call.
+- `backend/Dockerfile`, `.dockerignore`: included the new validation module in the
+  existing image allowlist.
+- `docs/API.md`, `docs/architecture.md`, `README.md`, `docs/AI_USAGE.md`: documented
+  the corrected workflow, API models, additive event verifier, unchanged database
+  architecture, legacy data handling, and integration limitations.
+
+No existing data, SQL models, migrations, DynamoDB keys, Terraform, IAM, or Cognito
+validation were changed. No registrations table or data migration was introduced.
+Validation: 49 backend/seed tests, 20 frontend tests, Vite production build, seed
+dry run, and Compose config. Browser checks verified wrong-code rejection,
+successful immediate attendance, and officer event creation. Real database
+concurrency still requires Yifei's atomic adapter implementation.
