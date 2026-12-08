@@ -5,14 +5,26 @@ import type { AuthProvider } from '../auth';
 const auth: AuthProvider = { getSession: () => null, signIn: async () => { throw new Error(); }, signOut: async () => {}, getAccessToken: async () => 'test-only' };
 afterEach(() => vi.unstubAllGlobals());
 
-it('submits only the event code and bearer token for self check-in', async () => {
-  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ member_id: 'caller', event_id: 'event-test' }), { status: 201 }));
+it('submits selected attendee IDs using the officer bearer token', async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify([]), { status: 200 }));
   vi.stubGlobal('fetch', fetch);
-  await createHttpApi('http://localhost:8000', auth).checkIn('event-test', 'CHAPTER26');
-  expect(fetch).toHaveBeenCalledWith('http://localhost:8000/events/event-test/check-in', expect.objectContaining({
-    method: 'POST', body: JSON.stringify({ check_in_code: 'CHAPTER26' }),
+  await createHttpApi('http://localhost:8000', auth).recordAttendance('event-test', ['member-jordan', 'member-casey']);
+  expect(fetch).toHaveBeenCalledWith('http://localhost:8000/events/event-test/attendance', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ member_ids: ['member-jordan', 'member-casey'] }),
     headers: { Authorization: 'Bearer test-only', 'Content-Type': 'application/json' },
   }));
+});
+
+it('paginates the officer roster and attendance without sending account references', async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ items: [], next_cursor: null })));
+  vi.stubGlobal('fetch', fetch);
+  const api = createHttpApi('http://localhost:8000', auth);
+  await api.listActiveMembers({ limit: 100 });
+  await api.listAttendance('event-test', { cursor: 'a+b/c=' });
+  expect(fetch.mock.calls.map(call => call[0])).toEqual([
+    'http://localhost:8000/members?limit=100',
+    'http://localhost:8000/events/event-test/attendance?cursor=a%2Bb%2Fc%3D',
+  ]);
 });
 
 it('sends bearer credentials and the approved award payload', async () => {

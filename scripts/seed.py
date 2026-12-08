@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import secrets
 import sys
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
@@ -71,9 +70,9 @@ def dry_run():
     for index, item in enumerate(fixtures(), 1):
         print(f"POST /members: {item['display_name']} (identity from {item['identity_env']})")
         print(f"GET /members/me/points: verify member {index} using {item['token_env']}")
-    print("POST /events: Demo service project (generated code, not printed)")
-    print("POST /events: Demo chapter meeting (generated code, not printed)")
-    print("POST /events/{service_event_id}/check-in: first 2 members submit the code using their own token")
+    print("POST /events: Demo service project")
+    print("POST /events: Demo chapter meeting")
+    print("POST /events/{service_event_id}/attendance: officer records the first 2 members")
     print("POST /members/{member_id}/points: one event point for each attending member")
     print("POST /members/{third_member_id}/points: 2 independent service points, no event")
 
@@ -96,19 +95,18 @@ def apply_seed(client: Client, environ=os.environ):
         token = environ[item["token_env"]]
         points = client.request("GET", "/members/me/points", token)
         if points["member_id"] != member_id:
-            raise SeedError("A supplied member token maps to a different member; stopping before check-ins")
+            raise SeedError("A supplied member token maps to a different member; stopping before attendance")
         members.append((member_id, token))
         print(f"Created fictional member {item['display_name']}")
     starts_at = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
-    service_code = secrets.token_urlsafe(18)
-    service = client.request("POST", "/events", officer, {"name": "Demo service project", "starts_at": starts_at, "check_in_code": service_code})
-    client.request("POST", "/events", officer, {"name": "Demo chapter meeting", "starts_at": starts_at, "check_in_code": secrets.token_urlsafe(18)})
+    service = client.request("POST", "/events", officer, {"name": "Demo service project", "starts_at": starts_at})
+    client.request("POST", "/events", officer, {"name": "Demo chapter meeting", "starts_at": starts_at})
     event_id = service["event_id"]
     event_path = "/events/" + quote(event_id, safe="")
-    for member_id, token in members[:2]:
-        checked_in = client.request("POST", event_path + "/check-in", token, {"check_in_code": service_code})
-        if checked_in["member_id"] != member_id or checked_in["event_id"] != event_id:
-            raise SeedError("Unexpected check-in identity; inspect backend mapping before continuing")
+    attendee_ids = [member_id for member_id, _ in members[:2]]
+    recorded = client.request("POST", event_path + "/attendance", officer, {"member_ids": attendee_ids})
+    if len(recorded) != len(attendee_ids) or {row["member_id"] for row in recorded} != set(attendee_ids) or any(row["event_id"] != event_id for row in recorded):
+        raise SeedError("Unexpected attendance response; inspect the backend before continuing")
     for member_id, _ in members[:2]:
         client.request("POST", "/members/" + quote(member_id, safe="") + "/points", officer, {"amount": 1, "reason": "Demo service attendance award", "event_id": event_id})
     client.request("POST", "/members/" + quote(members[2][0], safe="") + "/points", officer, {"amount": 2, "reason": "Demo independent service", "event_id": None})

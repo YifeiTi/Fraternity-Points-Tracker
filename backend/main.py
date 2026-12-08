@@ -1,4 +1,4 @@
-"""Active application. Legacy SQL routes are deliberately not imported."""
+"""FastAPI application for the Event Point Tracker."""
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 

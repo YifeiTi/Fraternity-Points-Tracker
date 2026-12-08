@@ -2,9 +2,8 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from backend.auth import Principal, require_member, require_officer
-from backend.check_in import AttendanceStore, get_attendance_store, create_event_record, check_in_member
 from backend.schemas import (
-    CheckInRequest, AttendanceResponse, AwardCreate, AwardResponse, ErrorResponse,
+    AttendanceCreate, AttendanceMember, AttendanceResponse, AwardCreate, AwardResponse, ErrorResponse,
     EventCreate, EventResponse, HealthResponse, Identifier, InactivateResponse,
     LeaderboardEntry, LeaderboardQuery, MemberCreate,
     MemberResponse, Page, PageQuery, PointsResponse,
@@ -27,8 +26,8 @@ def list_events(principal: Member, query: Pagination):
 
 
 @router.post("/events", response_model=EventResponse, status_code=201)
-def create_event(body: EventCreate, principal: Officer, store: Annotated[AttendanceStore, Depends(get_attendance_store)]):
-    return create_event_record(body, store)
+def create_event(body: EventCreate, principal: Officer):
+    raise NotImplementedError("TODO(yifei): Persist new event")
 
 
 @router.get("/events/{event_id}", response_model=EventResponse)
@@ -36,10 +35,20 @@ def get_event(event_id: Identifier, principal: Member):
     raise NotImplementedError("TODO(yifei): Load event and caller attendance from DynamoDB")
 
 
-@router.post("/events/{event_id}/check-in", response_model=AttendanceResponse, status_code=201)
-def check_in(event_id: Identifier, body: CheckInRequest, principal: Member,
-             store: Annotated[AttendanceStore, Depends(get_attendance_store)]):
-    return check_in_member(event_id, body, principal.member_id, store)
+@router.get("/events/{event_id}/attendance", response_model=Page[AttendanceResponse])
+def list_attendance(event_id: Identifier, principal: Officer, query: Pagination):
+    raise NotImplementedError("TODO(yifei): List recorded event attendance with pagination")
+
+
+@router.post("/events/{event_id}/attendance", response_model=list[AttendanceResponse])
+def record_attendance(event_id: Identifier, body: AttendanceCreate, principal: Officer):
+    # The officer is the authenticated caller; member_ids identify attendees.
+    raise NotImplementedError("TODO(yifei): Record selected active members; preserve existing attendance on retries")
+
+
+@router.get("/members", response_model=Page[AttendanceMember])
+def list_active_members(principal: Officer, query: Pagination):
+    raise NotImplementedError("TODO(yifei): List active chapter members for the attendance picker")
 
 
 # Keep literal 'me' paths before parameterized member paths.

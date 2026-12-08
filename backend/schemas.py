@@ -1,5 +1,5 @@
 from typing import Annotated, Generic, Literal, TypeVar
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")]
 ShortText = Annotated[str, Field(min_length=1, max_length=200)]
@@ -28,19 +28,7 @@ class EventDetails(ContractModel):
     starts_at: AwareDatetime
 
 
-class CodeInput(ContractModel):
-    check_in_code: SecretStr = Field(min_length=4, max_length=64)
-
-    @field_validator("check_in_code")
-    @classmethod
-    def valid_code(cls, value: SecretStr):
-        import re
-        if not re.fullmatch(r"[A-Za-z0-9_-]{4,64}", value.get_secret_value()):
-            raise ValueError("Code must contain 4-64 letters, digits, underscores, or hyphens")
-        return value
-
-
-class EventCreate(EventDetails, CodeInput):
+class EventCreate(EventDetails):
     pass
 
 
@@ -50,8 +38,8 @@ class EventResponse(EventDetails):
     checked_in: bool
 
 
-class CheckInRequest(CodeInput):
-    pass
+class AttendanceCreate(ContractModel):
+    member_ids: list[Identifier] = Field(min_length=1, max_length=100)
 
 
 class AttendanceResponse(ContractModel):
@@ -85,6 +73,12 @@ class MemberCreate(ContractModel):
 
 class MemberResponse(MemberCreate):
     member_id: Identifier
+    active: bool
+
+
+class AttendanceMember(ContractModel):
+    member_id: Identifier
+    display_name: ShortText
     active: bool
 
 
