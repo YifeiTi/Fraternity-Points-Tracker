@@ -86,3 +86,12 @@ Validation: 49 backend/seed tests, 20 frontend tests, Vite production build, see
 dry run, and Compose config. Browser checks verified wrong-code rejection,
 successful immediate attendance, and officer event creation. Real database
 concurrency still requires Yifei's atomic adapter implementation.
+
+## 2026-12-07 — Security, gateway, and metrics branch
+
+AI-assisted implementation added `terraform/security.tf`, `api_gateway.tf`,
+`metrics.tf`, backend Cognito access-token verification, authentication tests,
+and `docs/security-integration.md`. These are proposed student-reviewed changes,
+not deployed infrastructure. The database member resolver, frontend login flow,
+private ECS/VPC integration inputs, shared AWS account, and existing Terraform
+configuration still require team decisions. No AWS apply or data mutation was run.
