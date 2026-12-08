@@ -1,0 +1,32 @@
+name: build image
+
+on:
+    push:
+        branches: [main]
+
+permissions:
+    id-token: write
+    contents: read
+
+jobs:
+  build-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS creds
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+            role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+            aws-region: us-east-1
+
+      - name: Log in to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        id: image
+        run: |
+          IMAGE = "${{ vars.ECR_REPOSITORY }}:${{ github.sha }}"
+          echo "${IMAGE}" >> "$GITHUB_OUTPUT"
+          docker build -t "${IMAGE}" .
+          docker push "${IMAGE}"
