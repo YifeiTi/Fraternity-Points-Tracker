@@ -12,7 +12,7 @@ terraform {
 		bucket = "itcc-tfstate-may112"
 		key = "final/terraform.tfstate"
 		region = "us-east-1"
-		
+
 		#need this or if we run terraform apply at the same time we are gonna modify the same state
 		use_filelock = true
 	}
@@ -21,7 +21,7 @@ terraform {
 provider "aws" {
 	region = "us-east-1"
 
-	default_tags  {
+	default_tags {
 		tags = {
 			course = "itcc"
 			assignment = "final"
