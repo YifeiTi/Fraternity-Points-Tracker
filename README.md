@@ -16,15 +16,18 @@ and [AI usage log](docs/AI_USAGE.md) describe the contract and ownership boundar
 - A standalone browser demo with member/officer sign-in, officer-recorded attendance,
   points/history, an all-time leaderboard, and officer forms.
 - FastAPI `/health`, request/response models, validation, consistent errors, and
-  role guards. Database operations and Cognito authentication remain explicit stubs.
+  role guards and Cognito access-token validation. Business persistence remains
+  unfinished; authentication now reads the members
+  table by Cognito sub.
 - A non-root backend image, DynamoDB Local Compose configuration, API-only seed
   script, and CI workflows.
 
-**The real API does not yet store data or authenticate Cognito tokens.** Protected
-routes return `401` without a token; a supplied token reaches the unfinished auth
-boundary and returns `501`. Once auth is implemented, the business route stubs
-still return `501` until persistence is wired. Demo authentication never bypasses
-backend authentication.
+**The real API does not yet store data.** Protected routes validate Cognito access
+tokens when configured and return `401` for invalid credentials. Missing Cognito
+configuration or members-table configuration returns `501`; business routes also remain
+`501` until persistence is wired. Yueye's Security, API Gateway, and Metrics
+integration and teammate inputs are documented in
+[security-integration.md](docs/security-integration.md).
 
 ## Run the frontend demo
 
@@ -133,7 +136,7 @@ Keep real `.env` files and tokens out of Git.
 | `AWS_REGION` | Backend integration | Supply `us-east-1`; no region is hardcoded in application code |
 | `AWS_DEFAULT_REGION` | Boto3 | Supply `us-east-1` for the current student-written client initialization |
 | `DYNAMODB_ENDPOINT_URL` | Backend integration | Local endpoint; leave unset for AWS after adding the client |
-| `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID` | Backend integration | Values Yifei supplies when implementing authentication |
+| `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID` | Backend integration | Outputs from Yueye's Cognito Terraform configuration |
 | `VITE_USE_MOCK_API` | Frontend | `true`/unset for demo, `false` for the HTTP adapter |
 | `VITE_API_BASE_URL` | Frontend | API base URL, such as `http://localhost:8000` |
 | `API_BASE_URL` | Seed | API base URL; defaults to localhost port 8000 |
@@ -151,8 +154,10 @@ sign-in intentionally shows an integration message rather than accepting credent
 
 Yifei's implementation points:
 
-1. `backend/auth.py`: implement `authenticate` with Cognito JWT validation, identity
-   mapping, and member/role/activity resolution. No validation design is supplied.
+1. `backend/auth.py`: Cognito JWT validation is implemented. Supply
+   `MEMBERS_TABLE_NAME` to enable the built-in strongly consistent member lookup.
+   The agreed key is `member_id = Cognito sub`; the database owner must store
+   lowercase `role` and boolean `active` attributes. No records are auto-created.
 2. `backend/api.py`: replace `TODO(yifei)` stubs with calls to your persistence
    layer. Choose DynamoDB keys, GSIs, access patterns, transactions, and cursor
    encoding yourself. Add active-member listing, attendance listing, and recording
@@ -164,8 +169,12 @@ Yifei's implementation points:
 4. `frontend/src/auth.ts`: connect sign-in, sign-out, session, and token refresh
    behind the single `AuthProvider` interface. The HTTP adapter already sends the
    token and approved JSON payloads.
-5. `terraform/`: create the course infrastructure yourself, including networking,
-   ECS/Fargate, Cognito, DynamoDB, and IAM. This scaffold creates no files there.
+5. `terraform/`: DynamoDB table definitions are now present. Yueye's security,
+   gateway, and metrics resources now include a VPC, internal ALB, VPC link, and
+   private subnets. ECS Fargate task/service and IAM definitions are now in
+   `ecs.tf`; supply the tag of an existing backend image before deploying. See
+   [integration details](docs/security-integration.md) and
+   [example inputs](terraform/integration.tfvars.example).
 
 ## Seed through the API
 
@@ -272,7 +281,8 @@ docker-compose.yml      Backend and disposable DynamoDB Local
 The inactive SQL models, routes, local password authentication, services, and
 Alembic configuration/migrations have been removed. No database migration or data
 deletion was executed. The application has a member interface and no separate
-application users model; Cognito integration remains Yifei's work.
+application users model; Cognito validation belongs to Yueye's security work,
+while the database owner supplies chapter-member mapping.
 
 ## Verification status
 

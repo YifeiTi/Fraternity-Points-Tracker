@@ -1,4 +1,4 @@
-variable "project"{
-    type = string
-    default = "brotherhood-tracker"
+variable "project" {
+  type    = string
+  default = "brotherhood-tracker"
 }

@@ -1,7 +1,7 @@
 # Event Point Tracker API
 
-Updated 2026-12-09: added explicit TODO routes for joining, leaving, and viewing
-registration status. Each officer-recorded event attendance counts as one point.
+Updated 2026-12-09: joining, leaving, and registration status use the authenticated
+member. Each officer-recorded event attendance counts as one point.
 Paths are relative to the API base URL.
 
 ## Demo scope and current status
@@ -17,10 +17,11 @@ per attendance, member history, all-time rankings, and add/inactivate member
 controls from the RFC summary. It is a UI preview, not proof of AWS persistence.
 
 Existing business handlers contain DynamoDB operations, which have not been
-verified against live AWS here. Cognito authentication remains unfinished: missing
-credentials return 401; supplied bearer credentials reach the auth stub and return
-501. Registration routes now exist as explicit TODO(yifei) stubs. Capacity
-enforcement, FIFO promotion, and email integration remain unfinished.
+verified against live AWS here. The merged security branch validates Cognito access
+tokens and reads the member's current role and active status from DynamoDB.
+Registration handlers include capacity enforcement and FIFO promotion; promotion
+email remains unfinished. Frontend Cognito integration and AWS deployment remain
+separate integration work.
 
 The API and frontend retain the AWS integration boundaries described in
 [architecture.md](architecture.md). Simplifying the UI does not replace the
@@ -28,8 +29,7 @@ planned AWS stack with a browser-only application.
 
 ## Endpoint contract
 
-The three registration interfaces below are stubs; the other business handlers
-have database code. Real authentication and AWS integration are still required.
+Business handlers contain database code. Live AWS verification is still required.
 
 | Method | Path | Role | Behavior |
 | --- | --- | --- | --- |
@@ -37,9 +37,9 @@ have database code. Real authentication and AWS integration are still required.
 | GET | `/events` | Member | Page of events, sorted by start time then event ID |
 | POST | `/events` | Officer | Create from `{name, starts_at, capacity}`; returns Event with 201 |
 | GET | `/events/{event_id}` | Member | Event information |
-| POST | `/events/{event_id}/join` | Member | TODO: join as the caller; register if space exists, otherwise waitlist |
-| POST | `/events/{event_id}/leave` | Member | TODO: leave as the caller; promote the oldest waitlisted member and email them when a registered place opens |
-| GET | `/events/{event_id}/registration` | Member | TODO: retrieve the caller's registered/waitlisted/not-joined status |
+| POST | `/events/{event_id}/join` | Member | Join as the caller; register if space exists, otherwise waitlist; returns Registration with 200 |
+| POST | `/events/{event_id}/leave` | Member | Leave as the caller; promote the oldest waitlisted member when a registered place opens; returns Leave with 200; email integration remains TODO |
+| GET | `/events/{event_id}/registration` | Member | Return the caller's Registration with 200 |
 | GET | `/members` | Officer | Page of active members for attendance selection |
 | GET | `/events/{event_id}/attendance` | Officer | Page of recorded attendance, including now-inactive members |
 | POST | `/events/{event_id}/attendance` | Officer | Record `{member_ids: [...]}`; each attendance represents one point; returns attendance records with 200 |
@@ -56,10 +56,9 @@ caller attendance flags are not required by the demo. Participation appears in
 the member's history.
 
 The join, leave, and registration-status handlers require an active member and
-currently return 501 NOT_IMPLEMENTED when reached. Caller identity comes from
-`principal.member_id`; these routes take no member ID in a request body. Success
-payloads, status codes, and retry behavior remain TODO(yifei). The stubs make no
-database calls and do not award points or send email.
+use `principal.member_id`; these routes take no member ID in a request body.
+Joining and leaving update registration state without awarding points.
+The notification hook remains TODO(yifei) and does not yet send email.
 
 ## Payloads and validation
 
@@ -72,6 +71,10 @@ database calls and do not award points or send email.
 - **Attendance:** `{event_id, member_id, recorded_at}`.
 - **Attendance history:** `{event_id, event_name, member_id, recorded_at}`, sorted by
   recording time newest first, then event ID ascending.
+- **Registration:** `{event_id, member_id, status, position}`. Status is
+  `"registered"`, `"waitlist"`, or null when not joined; position is optional/null.
+- **Leave:** `{event_id, member_id, promoted_member_id}`; the promoted member is
+  null when no promotion occurs. Waitlist ordering is first-come-first-served.
 - **Leaderboard entry:** `{member_id, display_name, active, total_points}`, sorted by
   descending points, case-insensitive display name, then member ID.
 - **Page:** `{items: [...], next_cursor: string or null}`. List endpoints accept
@@ -100,7 +103,12 @@ database calls and do not award points or send email.
 
 Missing event/member: 404; inactive selected member: 409 INACTIVE_MEMBER; empty or
 invalid selection, more than 100 IDs, or a client-supplied timestamp/amount: 400.
-TODO(yifei): implement persistence and concurrency-safe recording/point totals.
+The member item stores `total_points`; attendance creation and its one-point
+increment occur in the same DynamoDB transaction. Event items store
+`registered_count`. Attendance history uses the Attendance table's `member-first`
+GSI. Registrations provide a sparse `waitlist-index` on `event_id` and
+`waitlisted_at`; registered items omit `waitlisted_at`. These structures do not
+replace live verification of the existing persistence implementation.
 
 ## Authentication and errors
 
@@ -113,6 +121,12 @@ or inactive caller: 403; bad input: 400; missing resource: 404; conflict: 409;
 throttling: 429; unexpected failure: 500 INTERNAL_ERROR; unfinished integration:
 501 NOT_IMPLEMENTED. Validation errors never echo submitted bodies.
 
-Backend Cognito, live DynamoDB verification, registration/waitlist rules,
-notifications, and AWS deployment remain unfinished integration work. The mock
-never bypasses backend authentication.
+Member items use the Cognito sub as both `member_id` and `identity_reference`,
+with lowercase `role` and boolean `active` stored in DynamoDB. Officer access
+also requires membership in Cognito's `Officer` group.
+
+Live DynamoDB verification, frontend Cognito integration, notifications, and AWS
+deployment remain unfinished. The mock never bypasses backend authentication.
+The imported gateway and task policy still need the separately owned route,
+table-environment, and database-permission updates before these handlers can run
+through the deployed stack.
