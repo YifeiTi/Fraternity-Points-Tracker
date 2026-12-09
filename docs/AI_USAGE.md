@@ -218,3 +218,12 @@ deployment rollback, and rejection of unpinned image tags. All modified Terrafor
 files pass fmt checks. No AWS resource lookup, real plan, apply, push, or deployment
 was performed. Image existence and actual ECS startup remain unverified; the
 existing image workflow and S3 backend issues still need the team's fixes.
+
+## 2026-12-08 — PR Terraform formatting failure
+
+Read the first PR run's job logs: backend and frontend jobs passed, while
+`terraform fmt -check -recursive` failed on main.tf, setup.tf, dynamodb.tf, and
+variables.tf. Formatted those four files only; a whitespace-ignoring diff
+confirmed there were no resource/configuration changes. Local full-directory fmt,
+validate, and all four mocked plan tests passed. No workflow, AWS configuration,
+state, or infrastructure was changed by this fix.
