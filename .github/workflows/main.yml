@@ -28,6 +28,6 @@ jobs:
         run: |
           IMAGE_TAG="${{ github.sha }}"
           IMAGE="${{ vars.ECR_REPOSITORY }}:${IMAGE_TAG:0:8}"
-          echo "${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
           docker build -t "${IMAGE}" .
           docker push "${IMAGE}"
