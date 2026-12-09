@@ -139,3 +139,15 @@ local server, and Computer Use was not approved for Edge. No live seed or AWS ru
 was performed. Existing Cognito/auth stubs, DynamoDB design, Terraform, IAM,
 teammate-owned workflows, and waitlist/concurrency implementation were untouched.
 Historical notes and earlier AI usage entries remain as history.
+
+## 2026-12-08 — API implementation status and roadmap
+
+- `docs/API.md`: documented current health, HTTP scaffold, auth/persistence stubs,
+  frontend mock limitations, and a phased student implementation roadmap beginning
+  with event persistence and backend authentication. Existing endpoint contracts
+  and student-owned implementation boundaries are unchanged.
+- `docs/AI_USAGE.md`: recorded this documentation-only update.
+
+Validation: reviewed the status statements and roadmap against `backend/api.py`,
+`backend/auth.py`, `backend/schemas.py`, and the README. No application code was
+changed; runtime tests were not needed for this documentation-only update.

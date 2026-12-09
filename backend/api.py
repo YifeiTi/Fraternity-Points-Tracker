@@ -8,11 +8,14 @@ from backend.schemas import (
     LeaderboardEntry, LeaderboardQuery, MemberCreate,
     MemberResponse, Page, PageQuery, PointsResponse,
 )
+import boto3
+from boto3.dynamodb.conditions import Key
 
 Member = Annotated[Principal, Depends(require_member)]
 Officer = Annotated[Principal, Depends(require_officer)]
 Pagination = Annotated[PageQuery, Query()]
 router = APIRouter(responses={status: {"model": ErrorResponse} for status in (400, 401, 403, 404, 409, 429, 500, 501)})
+dynamodb = boto3.resource("dynamodb")
 
 
 @router.get("/health", response_model=HealthResponse)

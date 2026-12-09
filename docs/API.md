@@ -1,8 +1,61 @@
 # Event Point Tracker API
 
-Updated 2026-12-07: officers record attendance by selecting active members.
-Event-code self check-in has been removed. Paths are relative to the API base URL.
+Updated 2026-12-08: added current implementation status and a student implementation
+roadmap. Officers record attendance by selecting active members; event-code self
+check-in has been removed. Paths are relative to the API base URL.
 This is an HTTP contract; it does not specify DynamoDB keys or access patterns.
+
+## Current implementation status
+
+The endpoint table below describes the target behavior. Route declarations do not
+mean that their business behavior is implemented.
+
+| Area | Current state |
+| --- | --- |
+| Public health | `GET /health` returns `200` with `{status: "ok"}`; it does not check DynamoDB or Cognito connectivity. |
+| HTTP interfaces | `backend/api.py` declares the routes; `backend/schemas.py` defines request/response models and validation. Role guards and consistent error responses are scaffolded. |
+| Backend authentication | `backend/auth.py` has an unfinished Cognito/member lookup boundary. Missing credentials return `401`; supplied bearer credentials reach the unfinished boundary and return `501`. Real token validation is not implemented. |
+| Business persistence | Every business handler in `backend/api.py` is a `TODO(yifei)` stub. After authentication succeeds, these handlers still return `501 NOT_IMPLEMENTED`. No real event, membership, attendance, award, or ranking operations are implemented. |
+| Frontend | The browser demo uses in-memory mock data. The HTTP adapter exists, but real Cognito sign-in in `frontend/src/auth.ts` remains unfinished. Demo behavior does not verify backend integration. |
+| Registration and waitlist | Capacity, registration, FIFO waitlisting, promotion, and notifications remain planned student-owned work. Their HTTP contract is not defined in the endpoint table below. |
+
+## Implementation roadmap
+
+This is a suggested order for Yifei's implementation, not an additional API
+contract. Database design, authentication, concurrency, and integration tests
+remain student-owned under `AGENTS.md`.
+
+1. **Plan the first event flow.** Review the existing event payloads and describe
+   what creating, listing, and viewing an event must read or write. Choose the
+   DynamoDB data model and access patterns yourself before replacing the stubs.
+   Account for the attendance fields already required by `EventResponse`.
+2. **Persist and retrieve events.** Start with `POST /events`, then `GET /events`
+   and `GET /events/{event_id}`. Match the existing response models, pagination,
+   ordering, and error contract. Finish this small flow before expanding to
+   attendance or points.
+3. **Connect backend authentication.** Implement Cognito verification and chapter
+   member/role/activity resolution in `backend/auth.py`. This can proceed alongside
+   the event flow and is required before exercising protected routes with real
+   requests. Caller identity must come from the verified token.
+4. **Support membership and officer attendance.** Complete member creation,
+   active-member listing, attendance listing, and officer recording of selected
+   members. Verify authorization, invalid selections, and preservation of existing
+   attendance and timestamps on retries. Keep attendance separate from awards.
+5. **Add points, history, and rankings.** Implement awards and member totals/history,
+   then all-time and semester leaderboard queries. Verify event-award uniqueness,
+   date boundaries, ordering, and pagination. Complete member inactivation with
+   the retention behavior documented below.
+6. **Verify the real application flow.** Connect frontend Cognito sign-in, session,
+   sign-out, and token refresh; use the existing HTTP adapter against the backend.
+   Add student-written database/auth integration tests and verify officer attendance
+   followed by a separate award appearing in the member's points and history.
+7. **Handle registration and FIFO waitlisting as a separate milestone.** Clarify
+   the HTTP contract before adding capacity, join/leave behavior, promotion, and
+   notification integration. Registration must remain distinct from attendance.
+
+The next focused milestone is one persisted event creation/list/detail flow,
+with backend authentication available for real protected requests. AWS deployment
+and teammate-owned infrastructure work should be coordinated separately.
 
 ## Endpoint contract
 
