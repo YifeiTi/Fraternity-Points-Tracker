@@ -2,7 +2,7 @@
 import type { Attendance, Award, ChapterEvent, EventInput, Member, Page, PageQuery, Session, TrackerApi } from '../types';
 import { ApiError } from './http';
 
-type DemoEvent = EventInput & { event_id: string; check_in_code: string };
+type DemoEvent = EventInput & { event_id: string };
 const fail = (status: number, code: string, message: string): never => { throw new ApiError(status, code, message); };
 const text = (value: string) => typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 200;
 
@@ -23,9 +23,9 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
     { member_id: 'member-sam', display_name: 'Sam Chen', identity_reference: 'demo-sam', active: false },
   ];
   const events: DemoEvent[] = [
-    { event_id: 'event-service', name: 'Community service morning', starts_at: new Date(now().getTime() + 2 * 86400000).toISOString(), check_in_code: 'SERVICE26' },
-    { event_id: 'event-chapter', name: 'Weekly chapter meeting', starts_at: new Date(now().getTime() + 4 * 86400000).toISOString(), check_in_code: 'CHAPTER26' },
-    { event_id: 'event-study', name: 'Study night', starts_at: new Date(now().getTime() + 6 * 86400000).toISOString(), check_in_code: 'STUDY26' },
+    { event_id: 'event-service', name: 'Community service morning', starts_at: new Date(now().getTime() + 2 * 86400000).toISOString() },
+    { event_id: 'event-chapter', name: 'Weekly chapter meeting', starts_at: new Date(now().getTime() + 4 * 86400000).toISOString() },
+    { event_id: 'event-study', name: 'Study night', starts_at: new Date(now().getTime() + 6 * 86400000).toISOString() },
   ];
   const awards: Award[] = members.flatMap((member, index) => [
     { award_id: `award-winter-${index}`, member_id: member.member_id, amount: [12, 10, 12, 8, 6][index], reason: 'Chapter service contributions', event_id: null, awarded_at: `${year}-10-04T16:00:00Z` },
@@ -73,19 +73,36 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
     async getEvent(eventId) { caller(); return visible(event(eventId)); },
     async createEvent(body) {
       caller(true);
-      if (!/^[A-Za-z0-9_-]{4,64}$/.test(body.check_in_code) || !text(body.name) || !Number.isFinite(Date.parse(body.starts_at)) || !/(Z|[+-]\d{2}:\d{2})$/.test(body.starts_at)) fail(400, 'INVALID_REQUEST', 'Supply a name, timezone-aware date, and valid code');
-      const created: DemoEvent = { ...body, name: body.name.trim(), event_id: id('event'), check_in_code: body.check_in_code };
+      if (!text(body.name) || !Number.isFinite(Date.parse(body.starts_at)) || !/(Z|[+-]\d{2}:\d{2})$/.test(body.starts_at)) fail(400, 'INVALID_REQUEST', 'Supply a name and timezone-aware date');
+      const created: DemoEvent = { name: body.name.trim(), starts_at: body.starts_at, event_id: id('event') };
       events.push(created);
       return visible(created);
     },
-    async checkIn(eventId, code) {
-      const session = caller(), item = event(eventId);
-      if (!/^[A-Za-z0-9_-]{4,64}$/.test(code)) fail(400, 'INVALID_REQUEST', 'Enter a valid event code');
-      if (code !== item.check_in_code) fail(403, 'INVALID_EVENT_CODE', 'Incorrect event code');
-      if (attendance.some(row => row.event_id === eventId && row.member_id === session.member_id)) fail(409, 'ALREADY_CHECKED_IN', 'You have already checked in');
-      const record = { event_id: eventId, member_id: session.member_id, recorded_at: now().toISOString() };
-      attendance.push(record);
-      return { ...record };
+    async listActiveMembers(query) {
+      caller(true);
+      const rows = members.filter(row => row.active).map(({ member_id, display_name, active }) => ({ member_id, display_name, active }));
+      rows.sort((a, b) => a.display_name.localeCompare(b.display_name) || a.member_id.localeCompare(b.member_id));
+      return page(rows, query, 'active-members');
+    },
+    async listAttendance(eventId, query) {
+      caller(true); event(eventId);
+      return page(attendance.filter(row => row.event_id === eventId), query, `attendance:${eventId}`);
+    },
+    async recordAttendance(eventId, memberIds) {
+      caller(true); event(eventId);
+      if (!Array.isArray(memberIds) || memberIds.length < 1 || memberIds.length > 100 || memberIds.some(value => typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value))) fail(400, 'INVALID_REQUEST', 'Select 1–100 active members');
+      const selected = [...new Set(memberIds)];
+      // Demo only: validate the whole selection before changing browser memory.
+      for (const memberId of selected) {
+        if (!member(memberId).active) fail(409, 'INACTIVE_MEMBER', 'Attendance can only be recorded for active members');
+      }
+      return selected.map(memberId => {
+        const existing = attendance.find(row => row.event_id === eventId && row.member_id === memberId);
+        if (existing) return { ...existing };
+        const record = { event_id: eventId, member_id: memberId, recorded_at: now().toISOString() };
+        attendance.push(record);
+        return { ...record };
+      });
     },
     async awardPoints(memberId, body) {
       caller(true);

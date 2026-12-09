@@ -13,8 +13,8 @@ RUN groupadd --gid 10001 tracker \
     && useradd --uid 10001 --gid tracker --no-create-home --shell /usr/sbin/nologin tracker
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
-# Explicit allowlist excludes legacy SQL code, tests, local credentials, and .env.
-COPY backend/__init__.py backend/main.py backend/api.py backend/auth.py backend/errors.py backend/settings.py backend/schemas.py backend/check_in.py ./backend/
+# Explicit allowlist excludes tests, local credentials, and .env.
+COPY backend/__init__.py backend/main.py backend/api.py backend/auth.py backend/errors.py backend/settings.py backend/schemas.py ./backend/
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

@@ -95,3 +95,55 @@ and `docs/security-integration.md`. These are proposed student-reviewed changes,
 not deployed infrastructure. The database member resolver, frontend login flow,
 private ECS/VPC integration inputs, shared AWS account, and existing Terraform
 configuration still require team decisions. No AWS apply or data mutation was run.
+## 2026-12-07 — Terraform directory setup
+
+At Yifei's request, created an empty local `terraform/` directory for student-written
+infrastructure. No Terraform configuration, IAM, table design, or placeholder files
+were generated. Empty directories are not tracked by Git; the directory will become
+part of the repository when student-authored files are added and committed.
+
+## 2026-12-07 — Remove legacy code and use officer attendance selection
+
+At Yifei's request, removed inactive implementations and replaced event passwords
+with an officer checklist of active members. Files generated or changed:
+
+- Removed `backend/models.py`, `backend/basemodels.py`, `backend/config/database.py`,
+  `backend/routes/{attendance,events,members,users}.py`,
+  `backend/services/{hashing,points}.py`, `alembic.ini`, and all tracked files under
+  `alembic/`: removed unused SQL models (including Users), local password auth,
+  routes/services, and migration tooling. No database migration was executed.
+- Removed all tracked files under `frontend/app/`, `frontend/lib/api.ts`,
+  `frontend/next.config.ts`, `frontend/postcss.config.mjs`,
+  `frontend/eslint.config.mjs`, and the five starter SVGs under `frontend/public/`:
+  removed the inactive Next.js implementation, configs, and unused starter assets.
+- Removed `backend/check_in.py` and `backend/tests/test_check_in.py`: removed the
+  superseded event-code validation path and its tests.
+- `backend/api.py`, `backend/schemas.py`: generated officer-only active-member and
+  attendance listing/recording interfaces; event creation no longer accepts a code.
+  All new persistence remains explicit `TODO(yifei)` stubs returning `501`.
+- `backend/main.py`, `backend/Dockerfile`, `.dockerignore`: updated the application
+  description and image allowlist for the removed code; runtime UID remains 10001.
+- `frontend/src/AttendancePanel.tsx`, `frontend/src/App.tsx`,
+  `frontend/src/styles.css`: generated event selection and active-member attendance
+  checkboxes, preserving recorded attendance and keeping points separate; removed
+  event-code forms and replaced member self-check-in with read-only attendance.
+- `frontend/src/types.ts`, `frontend/src/api/http.ts`, `frontend/src/api/mock.ts`:
+  generated roster/batch attendance interfaces, HTTP calls, and browser-only demo
+  behavior with active-member validation and preserved attendance on retries.
+- `frontend/vite.config.ts`: removed the workaround for the deleted Next.js config.
+- `backend/tests/test_api.py`, `frontend/src/api/{http,mock}.test.ts`: updated unit
+  coverage for request validation, officer-only routes, roster pagination,
+  idempotent demo attendance, history preservation, and removal of event codes.
+- `scripts/seed.py`, `scripts/test_seed.py`: generated officer-authenticated batch
+  attendance calls instead of member event-code submissions; seed stays API-only.
+- `README.md`, `frontend/README.md`, `docs/API.md`, `docs/architecture.md`,
+  `docs/AI_USAGE.md`: documented the current workflow, removed-file scope,
+  verification, and remaining integration boundaries.
+
+Validation: 43 backend/seed tests, 23 frontend tests, the Vite production build,
+seed dry run, and Compose configuration validation passed. Interactive browser
+verification was attempted but blocked: the in-app browser timed out reaching the
+local server, and Computer Use was not approved for Edge. No live seed or AWS run
+was performed. Existing Cognito/auth stubs, DynamoDB design, Terraform, IAM,
+teammate-owned workflows, and waitlist/concurrency implementation were untouched.
+Historical notes and earlier AI usage entries remain as history.

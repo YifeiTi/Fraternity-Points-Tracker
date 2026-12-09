@@ -19,7 +19,7 @@ def test_dry_run_never_constructs_http_client(monkeypatch, capsys):
     assert "DRY RUN" in capsys.readouterr().out
 
 
-def test_seed_checks_in_as_members_with_no_officer_confirmation():
+def test_seed_records_selected_members_using_officer_token():
     calls = []
     class FakeClient:
         def request(self, method, path, token=None, body=None):
@@ -30,15 +30,14 @@ def test_seed_checks_in_as_members_with_no_officer_confirmation():
                 return {"member_id": "member-" + token.split("-")[-1], "total_points": 0}
             if path == "/events" and method == "POST":
                 return {"event_id": "event-seed"}
-            if path.endswith("/check-in"):
-                assert body["check_in_code"] == next(call[3]["check_in_code"] for call in calls if call[0] == "POST" and call[1] == "/events")
-                assert "member_id" not in body
-                return {"member_id": "member-" + token.split("-")[-1], "event_id": "event-seed"}
+            if path.endswith("/attendance"):
+                return [{"member_id": member_id, "event_id": "event-seed"} for member_id in body["member_ids"]]
             return {}
     seed.apply_seed(FakeClient(), credentials())
-    check_ins = [call for call in calls if call[1].endswith("/check-in")]
-    assert [call[2] for call in check_ins] == ["test-member-1", "test-member-2"]
-    assert not any(call[1].endswith(("/join", "/leave", "/attendance")) for call in calls)
+    attendance = [call for call in calls if call[1].endswith("/attendance")]
+    assert attendance == [("POST", "/events/event-seed/attendance", "test-officer", {"member_ids": ["member-1", "member-2"]})]
+    assert not any(call[1].endswith(("/join", "/leave", "/check-in")) for call in calls)
+    assert all("check_in_code" not in call[3] for call in calls if call[0] == "POST" and call[1] == "/events")
 
 
 

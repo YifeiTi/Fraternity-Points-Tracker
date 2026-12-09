@@ -30,6 +30,9 @@ select { appearance: none; padding-right: 36px; background-image: url("data:imag
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .checkbox { display: flex; align-items: center; font-weight: 400; }
 .checkbox input { width: 20px; min-height: 20px; }
+.attendance-roster { max-height: 340px; overflow-y: auto; margin: 12px 0; }
+.attendance-roster .checkbox { padding: 10px 0; margin: 0; gap: 12px; border-bottom: 1px solid var(--border); }
+.attendance-roster .badge { margin-left: auto; }
 .login-layout { min-height: 100vh; display: grid; grid-template-columns: 1.15fr 1fr; }
 .login-story { background: var(--green); color: white; padding: clamp(32px, 7vw, 100px); display: flex; flex-direction: column; justify-content: center; }
 .login-story .brand { margin-bottom: 100px; }

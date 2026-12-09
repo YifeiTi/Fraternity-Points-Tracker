@@ -1,168 +1,107 @@
 # Event Point Tracker API
 
-Status: **Approved for scaffolding by Yifei on 2026-12-04.** Paths are relative
-to the configured API base URL. Payload details below make the approved behavior
-concrete without specifying storage keys or Cognito validation.
-Updated 2026-12-07: members self check in using event codes; capacity limits removed.
+Updated 2026-12-07: officers record attendance by selecting active members.
+Event-code self check-in has been removed. Paths are relative to the API base URL.
+This is an HTTP contract; it does not specify DynamoDB keys or access patterns.
 
 ## Endpoint contract
 
-| Method | Path | Auth required | One-line description | Error cases |
-| --- | --- | --- | --- | --- |
-| GET | `/health` | none | Report that the API process is running, without checking AWS dependencies. | None of the listed application errors. |
-| GET | `/events` | member | List events with attendance counts and the caller's check-in status. | 400 invalid query; 401; 403; 429 |
-| POST | `/events` | officer | Create an event with a name, scheduled time, and private check-in code. | 400 invalid event data; 401; 403; 429 |
-| GET | `/events/{event_id}` | member | Get event details and the caller's check-in status. | 400 malformed identifier; 401; 403; 404 event not found; 429 |
-| POST | `/events/{event_id}/check-in` | member | Validate the event code and immediately record attendance for the authenticated member. | 400 malformed identifier or code/body; 401; 403 inactive member or incorrect code; 404 event not found; 409 already checked in or code not configured; 429 |
-| POST | `/members/{member_id}/points` | officer | Award points with a reason and optional event reference, limited to one point total per member per event. | 400 invalid award data or event-linked amount other than 1; 401; 403; 404 member or referenced event not found; 409 member inactive or member already awarded a point for this event; 429 |
-| GET | `/members/me/points` | member | Get the authenticated member's total points. | 401; 403; 429 |
-| GET | `/members/me/history` | member | List the authenticated member's point awards with amounts, reasons, timestamps, and event references when present. | 400 invalid query; 401; 403; 429 |
-| GET | `/members/{member_id}/points` | officer | Get a specified member's total points, including an inactive member's retained total. | 400 malformed identifier; 401; 403; 404 member not found; 429 |
-| GET | `/members/{member_id}/history` | officer | List a specified member's point awards, including an inactive member's retained history. | 400 invalid query or malformed identifier; 401; 403; 404 member not found; 429 |
-| GET | `/leaderboard` | member | List all-time or semester point totals counted by award date, including inactive members, descending by points and alphabetically for ties. | 400 invalid scope or semester selection; 401; 403; 429 |
-| POST | `/members` | officer | Add a chapter member record using an identity reference and display name. | 400 invalid member data; 401; 403; 409 member already exists; 429 |
-| POST | `/members/{member_id}/inactivate` | officer | Mark a member inactive, blocking future check-ins while preserving attendance and point history. | 400 malformed identifier; 401; 403; 404 member not found; 409 member already inactive; 429 |
+| Method | Path | Role | Behavior |
+| --- | --- | --- | --- |
+| GET | `/health` | Public | Process readiness; `{status: "ok"}` |
+| GET | `/events` | Member | Page of events with attendance count and caller attendance status |
+| POST | `/events` | Officer | Create event from `{name, starts_at}`; returns Event with `201` |
+| GET | `/events/{event_id}` | Member | Event details and caller attendance status |
+| GET | `/members` | Officer | Page of active members for attendance selection |
+| GET | `/events/{event_id}/attendance` | Officer | Page of existing attendance, including records for now-inactive members |
+| POST | `/events/{event_id}/attendance` | Officer | Record `{member_ids: [...]}`; returns an array of attendance records with `200` |
+| POST | `/members/{member_id}/points` | Officer | Award `{amount, reason, event_id?}`; returns Award with `201` |
+| GET | `/members/me/points` | Member | Caller's all-time `{member_id, total_points}` |
+| GET | `/members/me/history` | Member | Page of caller's awards |
+| GET | `/members/{member_id}/points` | Officer | Member's retained all-time points, including inactive members |
+| GET | `/members/{member_id}/history` | Officer | Page of member's retained awards, including inactive members |
+| GET | `/leaderboard` | Member | Page of all-time or semester rankings |
+| POST | `/members` | Officer | Create chapter record from `{identity_reference, display_name}`; returns Member with `201` |
+| POST | `/members/{member_id}/inactivate` | Officer | Return `{member_id, active: false}` and preserve attendance/awards |
 
-## Shared semantics
+## Officer attendance
 
-- `member` means an authenticated, active chapter member; officers can also use
-  member endpoints. `officer` additionally requires the officer role. Self-service
-  endpoints identify the caller through authentication, not a caller-supplied
-  member ID.
-- `401` means missing or invalid authentication. `403` means an authenticated
-  caller is inactive, lacks chapter membership, or lacks the required role.
-  `429` means a request was rate limited; the enforcing layer is not designed here.
-- `400` means invalid request data, including malformed JSON, invalid fields,
-  query parameters, or identifiers. The future FastAPI scaffold should normalize
-  request validation failures to `400` rather than its default `422`.
-- `404` means a referenced resource does not exist. `409` means the request
-  conflicts with the current resource state. Duplicate attendance returns
-  `409 ALREADY_CHECKED_IN`; an event without a configured code returns
-  `409 CHECK_IN_UNAVAILABLE`. Incorrect codes return `403 INVALID_EVENT_CODE`.
-- Success statuses: `201` for creating an event, member, attendance record, or
-  point award; `200` for reads and inactivation. Health returns `{"status":"ok"}`.
-- Application error shape:
-  `{"error":{"code":"EVENT_NOT_FOUND","message":"Event not found"}}`.
-  Codes are stable machine-readable strings; messages contain no secrets or
-  internal exception details. Gateway-generated responses need separate
-  integration work before the same shape can be guaranteed there.
-- Resource IDs are opaque API values. They do not specify DynamoDB keys, indexes,
-  or access patterns. Identifiers contain 1–128 letters, digits, underscores, or
-  hyphens. Generated member IDs must not use the reserved literal `me`.
-- During scaffolding, unfinished operations return `501 NOT_IMPLEMENTED` using
-  the same error envelope. Missing authentication returns `401`; supplied tokens
-  reach the Cognito stub and return `501`, never authenticated success. Unexpected
-  failures return `500 INTERNAL_ERROR` without exception details.
+1. Load every page of active members and the selected event's attendance.
+2. Show active members as a checklist; already recorded attendees stay checked
+   and disabled. Their existing records are not replaced by the selection.
+3. Submit 1-100 member IDs. The authenticated officer is the actor; these IDs
+   identify the attendees, not the caller. The server must validate its own event,
+   membership, and active-status data rather than trusting the displayed roster.
+4. Return `{event_id, member_id, recorded_at}` for each distinct selected member.
+   Repeated submissions return existing records without changing their original
+   timestamps or counting them again. Unselected attendance is preserved.
+5. Attendance does not award points. Officers award points separately.
 
-## Decisions supplied by Yifei — updated 2026-12-07
+Missing event/member: `404`; inactive selected member: `409 INACTIVE_MEMBER`;
+invalid or empty selection, more than 100 IDs, or a supplied timestamp: `400`.
+Validate the complete selection before success; do not report successful recording
+for an invalid batch. Failure/retry handling and concurrency-safe persistence
+remain `TODO(yifei)`; no database transaction implementation is supplied.
 
-- Officers create events and set a code. Active members submit the code to check
-  themselves in immediately. Identity comes only from the authenticated account.
-  There is no RSVP, reservation, join/leave, or officer-confirmation step and no
-  capacity limit. Inactivation preserves all existing attendance and award history.
-- Recording attendance does not award points. Officers award points separately.
-- An officer can award at most **one point total per member per event**, across
-  all officers and requests. An event-linked award must have amount `1`; another
-  award for that member/event conflicts with the existing award. Awards without
-  an event are allowed and do not share an artificial "no event" uniqueness rule.
-  Positive integer amounts are allowed for these eventless awards.
-- The leaderboard supports both all-time and semester views. Inactive members
-  may appear, and equal point totals are ordered alphabetically:
-  compare display names case-insensitively, then opaque member IDs when names
-  also match so ordering is deterministic.
-- Semester totals count points by the date they were awarded, including awards
-  without an event. An event's date does not determine the award's semester.
-  Winter runs from **August 20 through December 15** each year; spring runs from
-  **January 6 through April 30** each year. Both start and end dates are included.
-  Each semester selection identifies its year. Awards outside these date ranges
-  still count toward all-time totals but not toward either semester's total.
-- Officers can retrieve any chapter member's points and history. Ordinary
-  members retain self-service access only. The `/members/me/...` routes must be
-  resolved before the variable `/members/{member_id}/...` routes.
+The member Events view is read-only. The old `/events/{event_id}/check-in` route
+is removed (`404`), and event creation rejects `check_in_code` as an unknown field.
+The `checked_in` response field is retained for compatibility and now means the
+caller has an officer-recorded attendance entry. The UI labels it **Attended**.
 
-## Member setup and semester boundaries
+## Payloads, validation, and pagination
 
-1. **Member setup:** `POST /members` creates a chapter record
-   linked to an existing Cognito account using an opaque identity reference.
-   Account setup stays in Yifei's Cognito work; this endpoint does not create an
-   account or send an invitation. `TODO(yifei)`: Define the identity reference and
-   mapping behind the authentication interface.
-2. **Semester timezone:** `America/New_York`. Include the entire end date
-   by using an exclusive cutoff at midnight on December 16 for winter and May 1
-   for spring, in the selected year and timezone.
-3. Member points/history return all-time data; semester selection is supported by
-   the leaderboard. Attendance corrections are outside this endpoint list.
-
-## JSON payloads and pagination
-
-Bodies reject unknown fields. Names, identity references, and reasons are trimmed,
-nonempty strings of at most 200 characters. Point amounts are positive
-integers (booleans are not numbers). Timestamps use ISO 8601 with a UTC offset.
-The backend generates IDs, `recorded_at`, and `awarded_at`; clients cannot backdate
-awards. A successful member creation sets `active` to `true`.
-
-| Operation | Request body or query | Success body |
-| --- | --- | --- |
-| Health | None | `{status: "ok"}` |
-| Create event | `{name, starts_at, check_in_code}` | Event |
-| List/get event | List pagination / path ID | Page of Event / Event |
-| Self check-in | `{check_in_code}`; no member ID | `{event_id, member_id, recorded_at}` |
-| Award points | `{amount, reason, event_id?: string or null}` | Award |
-| Member points | Path or authenticated member | `{member_id, total_points}` |
-| Member history | List pagination | Page of Award, newest award first; award ID breaks timestamp ties |
-| Leaderboard | List pagination, `scope=all_time` (default) or `scope=semester&term=winter\|spring&year=YYYY` | Page of `{member_id, display_name, active, total_points}` |
-| Add member | `{identity_reference, display_name}` | `{member_id, identity_reference, display_name, active}` |
-| Inactivate member | No body | `{member_id, active: false}` |
-
-- **Event:** `{event_id, name, starts_at, attendance_count, checked_in}`. `checked_in` is
-  a boolean for the authenticated caller; counts reflect actual attendance.
-  Event lists sort by `starts_at` ascending, then event ID.
+- **Event:** `{event_id, name, starts_at, attendance_count, checked_in}`. Event lists
+  sort by `starts_at`, then event ID. Counts reflect actual attendance.
+- **Roster member:** `{member_id, display_name, active}`; only active members.
+  Account identity references are excluded. Sort by display name, then member ID.
+- **Member creation response:** `{member_id, identity_reference, display_name, active}`.
+  This links an existing Cognito identity; it does not create a Cognito account.
 - **Award:** `{award_id, member_id, amount, reason, event_id, awarded_at}`.
-  An eventless award has `event_id: null`.
+  `event_id` is null for an independent award. History sorts newest first, with
+  award ID breaking timestamp ties.
 - **Page:** `{items: [...], next_cursor: string or null}`. All list endpoints accept
-  `limit` (default 20, range 1–100) and optional `cursor` (1–2048 characters).
-  Treat cursors as opaque: return them unchanged with the same filters on the next
-  request. `null` means no next page. Invalid or mismatched cursors return `400`.
-  `TODO(yifei)`: Implement cursor encoding/validation for the chosen access patterns.
-- Semester scope requires both `term` and `year` (1900–9999); all-time scope rejects
-  either field. Invalid combinations return `400`. Pagination is applied after
-  ordering/filtering. HTTP clients must URL-encode identifiers and cursors.
-- Point uniqueness is enforced across requests/officers, not merely by validating
-  an award amount of 1. The backend implementation must enforce this atomically.
+  `limit` (default 20, range 1-100) and optional `cursor` (1-2048 characters).
+  Return cursors unchanged with the same filters. Invalid/mismatched cursors: `400`.
+  `TODO(yifei)`: Define cursor handling for the chosen persistence model.
+- Bodies reject unknown fields. Text is trimmed and must contain 1-200 characters.
+  Identifiers contain 1-128 letters, digits, underscores, or hyphens. The member ID
+  `me` is reserved for caller routes. HTTP clients URL-encode IDs and cursors.
+- Timestamps require a UTC offset. The server generates `recorded_at`, `awarded_at`,
+  and IDs. Point amounts are positive integers, excluding booleans.
 
-## Reserved implementation boundaries
+## Points and ranking rules
 
-- `TODO(yifei)`: Supply persistence interfaces and their implementations after
-  deciding DynamoDB partition/sort keys, GSIs, and access patterns. This contract
-  does not prescribe any of them.
-- `TODO(yifei)`: Implement Cognito JWT validation, caller-to-member mapping, and
-  role enforcement behind an authentication interface.
-- `TODO(yifei)`: Implement `AttendanceStore` in `backend/check_in.py` against your
-  existing event and attendance storage. A unique atomic insert must reject an
-  existing member/event attendance pair, preserve its timestamp, and update the
-  attendance count only once. Recheck event existence, member activity, and the
-  expected code hash at commit time. The scaffold implements code validation, not
-  DynamoDB transactions or keys.
-- `TODO(yifei)`: Define retry/idempotency behavior for point awards. Duplicate
-  check-ins return `409` and never overwrite earlier attendance.
-- No Terraform, ECS/Fargate, networking, security groups, or IAM design is included
-  in this draft.
+- At most one point total per member per event. Event-linked awards require amount
+  `1`; another award for the same member/event returns `409 ALREADY_AWARDED`.
+  Independent awards can have larger positive integer amounts and can repeat.
+- Inactive members retain attendance and awards and remain visible in rankings.
+  They cannot receive new attendance or awards.
+- Leaderboard query: `scope=all_time` (default), or
+  `scope=semester&term=winter|spring&year=YYYY`. Semester requires term and year
+  (1900-9999); all-time rejects them. Invalid selections: `400`.
+- Semester totals use award date in `America/New_York`, including independent
+  awards. Winter is August 20-December 15; spring is January 6-April 30, inclusive.
+  Other dates count toward all-time totals only.
+- Rank by descending points, then case-insensitive display name, then member ID.
+  Pagination follows filtering and ordering.
 
-## Code handling and data preservation
+## Authentication and unfinished implementation
 
-`check_in_code` is required when creating an event or checking in: 4-64 ASCII
-letters, digits, underscores, or hyphens, case-sensitive. Codes are submitted in
-JSON over HTTPS, never URL parameters. No code, hash, member ID input, or client
-timestamp is accepted beyond the documented request fields. Codes/hashes are not
-returned in create/list/get event responses. Request bodies must not be logged;
-Gateway throttling remains infrastructure work.
+Member means an authenticated active chapter member; officers can also use member
+routes. Officer routes require the officer role. Caller identity comes from the
+verified Cognito token. Ordinary members cannot read the roster or record attendance.
+Literal `/members/me/...` routes precede parameterized member routes.
 
-The backend hashes newly configured codes using salted PBKDF2-SHA256 and compares
-the submitted code on the server. `SecretStr` redacts model representations.
-Members cannot supply another member's ID or backdate attendance. No check-in
-window is inferred from `starts_at`; this contract does not yet define expiry.
+Errors use `{error: {code, message}}`. Missing authentication: `401`; insufficient
+role or inactive caller: `403`; bad input: `400`; missing resource: `404`; conflict:
+`409`; throttled: `429`; unexpected failure: `500 INTERNAL_ERROR`.
+Validation errors never echo submitted bodies.
 
-Existing database tables, keys, SQL models, Alembic migrations, and records are
-unchanged. No registrations table or migration is introduced. See
-[architecture.md](architecture.md#model-changes-and-existing-data) for the additive
-adapter changes and treatment of legacy events without a configured code.
+Cognito and all business persistence remain explicit `TODO(yifei)` stubs. Protected
+routes return `401` without credentials and `501 NOT_IMPLEMENTED` at unfinished
+boundaries; the demo never bypasses backend authentication. Yifei must implement
+persistence, concurrency guarantees, member mapping, and point-award uniqueness.
+
+Capacity, registration, FIFO waitlisting, promotion, and notification integration
+remain separate student-owned work. This attendance change does not implement or
+remove that planned workflow and does not turn registration into attendance.

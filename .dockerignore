@@ -10,4 +10,3 @@
 !backend/errors.py
 !backend/settings.py
 !backend/schemas.py
-!backend/check_in.py

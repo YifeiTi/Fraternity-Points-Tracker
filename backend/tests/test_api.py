@@ -38,21 +38,26 @@ def test_member_cannot_read_other_members_or_write(app, client):
     sign_in(app, "member")
     assert client.get("/members/another/points").status_code == 403
     assert client.get("/members/another/history").status_code == 403
-    assert client.post("/events", json={"name": "Meeting", "starts_at": "2026-12-10T18:00:00Z", "check_in_code": "DEMO1234"}).status_code == 403
+    assert client.post("/events", json={"name": "Meeting", "starts_at": "2026-12-10T18:00:00Z"}).status_code == 403
+    assert client.get("/members").status_code == 403
+    assert client.get("/events/event-test/attendance").status_code == 403
+    assert client.post("/events/event-test/attendance", json={"member_ids": ["member-test"]}).status_code == 403
     # Proves 'me' does not resolve as an officer-only member ID.
     assert client.get("/members/me/points").status_code == 501
 
 
-def test_inactive_member_cannot_check_in(app, client):
+def test_inactive_officer_cannot_record_attendance(app, client):
     sign_in(app, active=False)
-    assert client.post("/events/event-test/check-in", json={"check_in_code": "DEMO1234"}).status_code == 403
+    assert client.post("/events/event-test/attendance", json={"member_ids": ["member-test"]}).status_code == 403
 
 
 ENDPOINTS = [
     ("GET", "/events", None),
-    ("POST", "/events", {"name": "Meeting", "starts_at": "2026-12-10T18:00:00Z", "check_in_code": "DEMO1234"}),
+    ("POST", "/events", {"name": "Meeting", "starts_at": "2026-12-10T18:00:00Z"}),
     ("GET", "/events/event-test", None),
-    ("POST", "/events/event-test/check-in", {"check_in_code": "DEMO1234"}),
+    ("GET", "/events/event-test/attendance", None),
+    ("POST", "/events/event-test/attendance", {"member_ids": ["member-test"]}),
+    ("GET", "/members", None),
     ("POST", "/members/member-test/points", {"amount": 1, "reason": "Service", "event_id": "event-test"}),
     ("GET", "/members/me/points", None),
     ("GET", "/members/me/history", None),
@@ -100,8 +105,23 @@ def test_bad_pagination_or_semester_selection(app, client, query):
 
 def test_naive_event_time_and_malformed_json(app, client):
     sign_in(app)
-    assert client.post("/events", json={"name": "Meeting", "starts_at": "2026-12-10T18:00:00", "check_in_code": "DEMO1234"}).status_code == 400
+    assert client.post("/events", json={"name": "Meeting", "starts_at": "2026-12-10T18:00:00"}).status_code == 400
     assert client.post("/events", content="{broken", headers={"Content-Type": "application/json"}).status_code == 400
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"member_ids": []}, {"member_ids": ["member-test"] * 101},
+    {"member_ids": ["bad/id"]}, {"member_ids": ["member-test"], "recorded_at": "2026-01-01T00:00:00Z"},
+])
+def test_invalid_attendance_selection(app, client, body):
+    sign_in(app)
+    assert client.post("/events/event-test/attendance", json=body).status_code == 400
+
+
+def test_event_codes_are_removed(app, client):
+    sign_in(app)
+    assert client.post("/events", json={"name": "Meeting", "starts_at": "2026-12-10T18:00:00Z", "check_in_code": "OLD_CODE"}).status_code == 400
+    assert client.post("/events/event-test/check-in", json={"check_in_code": "OLD_CODE"}).status_code == 404
 
 
 def test_error_envelopes_and_no_internal_leak(app, client):
