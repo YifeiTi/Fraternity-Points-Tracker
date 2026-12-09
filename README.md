@@ -164,8 +164,8 @@ Yifei's implementation points:
    token and approved JSON payloads.
 5. `terraform/`: DynamoDB table definitions are now present. Yueye's security,
    gateway, and metrics resources now include a VPC, internal ALB, VPC link, and
-   private subnets. The ECS owner must attach their service to the provided target
-   group and use these subnets/security group. See
+   private subnets. ECS Fargate task/service and IAM definitions are now in
+   `ecs.tf`; supply the tag of an existing backend image before deploying. See
    [integration details](docs/security-integration.md) and
    [example inputs](terraform/integration.tfvars.example).
 

@@ -91,7 +91,7 @@ resource "aws_security_group" "ecs_task" {
 }
 
 # HTTPS egress is needed for ECR image pulls, CloudWatch logs, and Cognito JWKS.
-# The ECS owner still supplies task/execution IAM roles and service definitions.
+# Task/execution IAM roles and service definitions are in ecs.tf.
 resource "aws_vpc_security_group_egress_rule" "tasks_https" {
   security_group_id = aws_security_group.ecs_task.id
   cidr_ipv4         = "0.0.0.0/0"

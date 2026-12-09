@@ -13,21 +13,26 @@ verification, and CloudWatch API/ECS views. It does not deploy resources.
   network before deployment. The shared NAT is for the course environment;
   it does not provide independent egress per availability zone. ALB/NAT/EIP
   incur charges when deployed; nothing is deployed by this branch.
-- **ECS service:** Use `aws_subnet.backend[*].id`,
-  `aws_security_group.ecs_task.id`, `assign_public_ip = false`, and attach
-  `aws_lb_target_group.backend.arn` to the service's `load_balancer` block.
-  The container name must match the task definition and the container port
-  must equal `backend_container_port` (8000 by default). Depend on
-  `aws_lb_listener.backend` before creating the service. ECS manages task IP
-  registration; do not pin task IPs. Preserve these standalone security-group
-  rules; do not mix them with inline ingress/egress rules on the same groups.
-  The ECS owner still supplies the image, task/service definitions, and IAM.
-- **ECS:** Set `ecs_cluster_name` and `ecs_service_name` for the dashboard.
-  Pass `AWS_REGION`, `COGNITO_USER_POOL_ID`, and
-  `COGNITO_APP_CLIENT_ID`, and `MEMBERS_TABLE_NAME` to the backend task as
-  environment values. Leave `DYNAMODB_ENDPOINT_URL` unset on AWS.
-  Attach the `member_lookup_iam_policy` output to the ECS **task role**;
-  authentication only needs `GetItem` on the existing members table.
+- **ECS service:** `ecs.tf` now defines the Fargate cluster, task, and service,
+  attached to these private subnets/security group and ALB target group. It uses
+  the existing project ECR repository; set `backend_image_tag` to the full
+  40-character commit SHA of an image that has actually been built and pushed.
+  Build with `backend/Dockerfile` and repository-root context; do not use an
+  image from the old scaffold without the latest authentication dependencies.
+  ECS manages task IP registration, uses no public task IP, and rolls back failed
+  deployments. Container size is 0.25 vCPU / 512 MiB, count defaults to 1.
+  The container is named `backend`, runs as UID/GID 10001, and uses the
+  configured backend port (8000 by default). Health checks use Python's standard
+  library; no curl package is required. Fargate Linux platform is pinned to 1.4.0.
+- **ECS IAM/configuration:** Task and execution roles are separate. The
+  execution role only pulls from the existing project ECR and writes to the
+  backend log group; ECR token acquisition necessarily uses resource `*`.
+  The task role receives the existing authentication GetItem policy on the
+  members table. Business write/query permissions must be extended when those
+  actual SDK operations are implemented; they are not guessed here.
+  Region, pool/client IDs, members table, timezone, and CORS are wired directly
+  from Terraform. No AWS keys or local DynamoDB endpoint are injected.
+  The dashboard references the actual ECS cluster and service names directly.
 - **Database:** Yueye confirmed the rule `member_id = Cognito sub` on
   2026-12-08. Authentication now performs a strongly consistent `GetItem`
   using that key. The chapter record owns
@@ -92,3 +97,27 @@ add a notification destination only after ownership and subscriptions are agreed
   `-f backend/Dockerfile`. Its owner should correct these before deployment.
 - The existing Terraform S3 backend bucket/key and ECR repo need confirmation
   against the shared AWS account. This branch does not change them.
+
+## Before real ECS deployment
+
+Confirm the shared AWS account/session has permission to create the planned
+resources and pass the two ECS roles. ECS may need its account-wide service-linked
+role created by AWS on first use; the deployment principal needs that permission.
+No account ID is hardcoded; trust policies use the deployment identity and region.
+
+First create or reuse the team-approved ECR repository, then get the image build
+working and push the current code's image. Only then set `backend_image_tag`.
+Terraform does not build or push images, and an image tag is not evidence that
+the image exists. Coordinate with Yifei before they write a second ECS definition:
+the local branch now includes this configuration. The backend's business routes
+still require Yifei's persistence work; healthy containers do not imply working
+member/event/attendance operations. Frontend OAuth remains separate.
+
+For a later static review of SDK runtime permissions, if uv is available, run:
+
+```powershell
+uvx iam-policy-autopilot@latest generate-policies C:/Users/linyueye/Documents/Codex/2026-12-07/referenced-chatgpt-conversation-this-is-an/work/Fraternity-Points-Tracker/backend/auth.py --region us-east-1 --service-hints dynamodb --tf-dir C:/Users/linyueye/Documents/Codex/2026-12-07/referenced-chatgpt-conversation-this-is-an/work/Fraternity-Points-Tracker/terraform --pretty
+```
+
+No policy upload is requested by this command. uvx is not installed in the current
+environment; this change reuses the existing member-lookup policy.

@@ -31,13 +31,15 @@ flowchart LR
     Lambda --> Logs
 ```
 
-Networking, security groups, task setup, IAM, and the protected Terraform resources
-remain with the infrastructure owner. Yueye owns Security, API Gateway, and
-CloudWatch. The authentication arrow represents validation
+Yueye's local branch now includes networking, security groups, ECS task/service,
+IAM, Security, API Gateway, and CloudWatch configuration. These resources are
+not deployed; coordinate with the team before adding duplicate ECS resources.
+The authentication arrow represents validation
 against Cognito's issuer/key material, not a requirement to call Cognito on every
 request. Backend JWT validation and a strongly consistent member lookup are
 implemented using `member_id = Cognito sub`. The database owner supplies member
-records; the ECS owner attaches the service to Yueye's internal ALB target group.
+records; the ECS service in `terraform/ecs.tf` attaches to the internal ALB
+target group and requires an existing backend ECR image before deployment.
 See [security integration](security-integration.md).
 
 The dashed notification path is a proposed responsibility split for the required

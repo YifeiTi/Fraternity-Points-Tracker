@@ -195,3 +195,26 @@ current API routes, OAuth settings, and rejection of invalid callback/port input
 Modified Terraform files pass fmt checks. Real deployment, user provisioning,
 frontend login, and ECS connectivity remain untested in AWS. Existing workflow
 and S3 backend issues are documented; no remote push or apply was performed.
+
+## 2026-12-08 — Prepare ECS Fargate configuration
+
+At Yueye's request, checked upstream main again (still `b222d46`, no ECS
+definitions) and added `terraform/ecs.tf` on the local security branch. It defines
+the cluster, private Fargate task/service, separate execution/application roles,
+scoped ECR/log permissions, the existing member GetItem policy, backend log
+group, ALB attachment, health checks, and failed-deployment rollback. Trust
+policies use the deployment's account and region, not hardcoded identities.
+Runtime image version is a required full Git SHA referring to an already pushed
+image in the existing ECR repository; Terraform does not build images.
+
+Updated metrics to reference the actual ECS service, input examples, integration
+notes, and architecture documentation. No group-owned workflows, backend business
+routes, or main/setup Terraform files were changed. This extends earlier entries
+that reserved ECS for a teammate; coordinate before they create another service.
+
+Validation: whole-module Terraform validate and four mocked plan tests passed,
+including service/target-group/port alignment, private Fargate networking,
+deployment rollback, and rejection of unpinned image tags. All modified Terraform
+files pass fmt checks. No AWS resource lookup, real plan, apply, push, or deployment
+was performed. Image existence and actual ECS startup remain unverified; the
+existing image workflow and S3 backend issues still need the team's fixes.

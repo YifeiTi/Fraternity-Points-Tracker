@@ -1,13 +1,3 @@
-variable "ecs_cluster_name" {
-  type        = string
-  description = "ECS cluster name supplied by the ECS owner"
-}
-
-variable "ecs_service_name" {
-  type        = string
-  description = "ECS service name supplied by the ECS owner"
-}
-
 resource "aws_cloudwatch_log_group" "api_access" {
   name              = "/aws/apigateway/fraternity-points-tracker/access"
   retention_in_days = 14
@@ -56,7 +46,7 @@ resource "aws_cloudwatch_dashboard" "tracker" {
         properties = {
           title = "ECS service utilization", view = "timeSeries", region = data.aws_region.current.name, stat = "Average", period = 300
           metrics = [
-            ["AWS/ECS", "CPUUtilization", "ClusterName", var.ecs_cluster_name, "ServiceName", var.ecs_service_name],
+            ["AWS/ECS", "CPUUtilization", "ClusterName", aws_ecs_cluster.backend.name, "ServiceName", aws_ecs_service.backend.name],
             [".", "MemoryUtilization", ".", ".", ".", "."],
           ]
         }

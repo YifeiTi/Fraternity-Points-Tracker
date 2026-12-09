@@ -129,9 +129,8 @@ output "members_table_name" {
   value = aws_dynamodb_table.members.name
 }
 
-output "member_lookup_iam_policy" {
-  description = "Attach to the ECS task role, not the task execution role; no write permission is needed for authentication"
-  value = jsonencode({
+locals {
+  member_lookup_iam_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
@@ -139,4 +138,9 @@ output "member_lookup_iam_policy" {
       Resource = aws_dynamodb_table.members.arn
     }]
   })
+}
+
+output "member_lookup_iam_policy" {
+  description = "Authentication policy attached to the ECS task role; no write permission is needed"
+  value       = local.member_lookup_iam_policy
 }

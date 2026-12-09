@@ -7,11 +7,16 @@ mock_provider "aws" {
   mock_data "aws_availability_zones" {
     defaults = { names = ["us-east-1a", "us-east-1b"] }
   }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "000000000000" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
 }
 
 variables {
-  ecs_cluster_name      = "test-cluster"
-  ecs_service_name      = "test-service"
+  backend_image_tag     = "0000000000000000000000000000000000000000"
   cognito_domain_prefix = "fpt-offline-test"
   cognito_callback_urls = ["http://localhost:5173/"]
   cognito_logout_urls   = ["http://localhost:5173/"]
@@ -30,6 +35,14 @@ override_resource {
   override_during = plan
   values = {
     id = "offline-test-link"
+  }
+}
+
+override_resource {
+  target          = aws_lb_target_group.backend
+  override_during = plan
+  values = {
+    arn = "arn:aws:elasticloadbalancing:us-east-1:000000000000:targetgroup/offline-test/mock"
   }
 }
 
@@ -64,6 +77,18 @@ run "private_gateway_contract" {
     condition     = !contains(local.protected_routes, "POST /events/{event_id}/check-in") && contains(local.protected_routes, "POST /events/{event_id}/attendance")
     error_message = "Gateway routes must use the current officer attendance contract."
   }
+  assert {
+    condition     = !aws_ecs_service.backend.network_configuration[0].assign_public_ip && aws_ecs_task_definition.backend.network_mode == "awsvpc" && contains(aws_ecs_task_definition.backend.requires_compatibilities, "FARGATE")
+    error_message = "The service must run private Fargate tasks with awsvpc networking."
+  }
+  assert {
+    condition     = one(aws_ecs_service.backend.load_balancer).target_group_arn == aws_lb_target_group.backend.arn && one(aws_ecs_service.backend.load_balancer).container_port == var.backend_container_port && one(aws_ecs_service.backend.load_balancer).container_name == local.ecs_container_name
+    error_message = "ECS must attach this ALB target group using the same backend container and port."
+  }
+  assert {
+    condition     = aws_ecs_service.backend.deployment_circuit_breaker[0].enable && aws_ecs_service.backend.deployment_circuit_breaker[0].rollback && aws_cloudwatch_log_group.ecs.retention_in_days == 14
+    error_message = "The service must enable failed-deployment rollback and retain logs for 14 days."
+  }
 }
 
 run "reject_public_http_callback" {
@@ -80,4 +105,12 @@ run "reject_invalid_backend_port" {
     backend_container_port = 0
   }
   expect_failures = [var.backend_container_port]
+}
+
+run "reject_unpinned_image" {
+  command = plan
+  variables {
+    backend_image_tag = "latest"
+  }
+  expect_failures = [var.backend_image_tag]
 }
