@@ -80,6 +80,7 @@ Other areas belong to teammates. Do not edit them unless the request says the ow
 - Keep changes small and scoped to the request. Do not touch unrelated files.
 - Log important tasks you've done in AI_USAGE.md, match format and length of existing lines.
   so the team can report AI usage accurately.
+  Also log whichever changes Yifei makes without help to differentiate human work and ai work.
 - Development is on Windows with PowerShell, in a OneDrive-synced folder. Give PowerShell
   commands, use `curl.exe` and `python` (not `curl` or `python3`).
 - If a request is ambiguous or seems to cross into off-limits work, ask before acting.
