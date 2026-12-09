@@ -28,6 +28,9 @@ Codex verified the bucket name, HTTPS URL, and distribution ID outputs; Terrafor
 Yifei added an SNS event-announcement topic and a test email subscription.
 Codex formatted the Terraform files, validated the configuration, and prepared the current work for a branch push; previously reported backend test failures remain unresolved.
 
+Codex compared architecture.md with the current branch and identified stale hosting, workflow, gateway/IAM/environment, SNS, and registration-status descriptions.
+Codex updated architecture.md to document current resources, request paths, notification plans, deployment boundaries, and the restored registration implementation's known limitations.
+
 ## Yueye — security, API Gateway, and metrics
 
 Yueye's branch records AI assistance with Cognito configuration, backend JWT validation, and DynamoDB member lookup.
