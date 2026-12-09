@@ -3,6 +3,8 @@ from functools import lru_cache
 from typing import Annotated, Callable, Literal
 
 import jwt
+import boto3
+from botocore.config import Config
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
@@ -20,10 +22,46 @@ class Principal(BaseModel):
     active: bool
 
 
-# The database owner supplies a resolver keyed by the immutable Cognito `sub`.
-# It must return None for unknown identities. Role and active status come from the
-# chapter record, never from a browser field or an unverified token claim.
+# Optional explicit adapter/test override. The built-in resolver reads a member
+# keyed by Cognito sub. Role and active status come from the chapter record,
+# never from a browser field or an unverified token claim.
 MemberResolver = Callable[[str], Principal | None]
+
+
+@lru_cache(maxsize=8)
+def _dynamodb_client(region: str, endpoint_url: str | None):
+    # A low-level client is safe to share between request threads. Credentials
+    # come from the normal SDK chain / ECS task role, never application settings.
+    return boto3.session.Session().client(
+        "dynamodb", region_name=region, endpoint_url=endpoint_url,
+        config=Config(connect_timeout=3, read_timeout=5,
+                      retries={"mode": "standard", "total_max_attempts": 3}),
+    )
+
+
+def resolve_member(sub: str, settings: Settings) -> Principal | None:
+    """Read the current chapter record; approved contract: member_id = sub."""
+    if not settings.members_table_name or not settings.aws_region:
+        raise NotImplementedError("MEMBERS_TABLE_NAME and AWS_REGION are required")
+    response = _dynamodb_client(settings.aws_region, settings.dynamodb_endpoint_url).get_item(
+        TableName=settings.members_table_name,
+        Key={"member_id": {"S": sub}},
+        ConsistentRead=True,
+        ProjectionExpression="member_id, #role, active",
+        ExpressionAttributeNames={"#role": "role"},
+    )
+    item = response.get("Item")
+    if item is None:
+        return None
+    # Missing/malformed attributes fail closed. Never default role or activity,
+    # and never cache records: inactivation/demotion takes effect on next read.
+    member_id = item.get("member_id", {}).get("S")
+    role = item.get("role", {}).get("S")
+    active = item.get("active", {}).get("BOOL")
+    if (member_id != sub or role not in ("member", "officer")
+            or type(active) is not bool):
+        raise APIError(500, "INTERNAL_ERROR", "Invalid chapter membership configuration")
+    return Principal(member_id=member_id, role=role, active=active)
 
 
 @lru_cache(maxsize=8)
@@ -63,8 +101,9 @@ def authenticate(
     claims = verify_access_token(credentials.credentials, request.app.state.settings)
     resolver: MemberResolver | None = getattr(request.app.state, "member_resolver", None)
     if resolver is None:
-        raise NotImplementedError("TODO: persistence owner must supply a Cognito-sub member resolver")
-    principal = resolver(claims["sub"])
+        principal = resolve_member(claims["sub"], request.app.state.settings)
+    else:
+        principal = resolver(claims["sub"])
     if principal is None:
         raise APIError(403, "FORBIDDEN", "No chapter membership is linked to this account")
     groups = claims.get("cognito:groups", [])

@@ -35,8 +35,10 @@ Networking, security groups, task setup, IAM, and the protected Terraform resour
 remain with the infrastructure owner. Yueye owns Security, API Gateway, and
 CloudWatch. The authentication arrow represents validation
 against Cognito's issuer/key material, not a requirement to call Cognito on every
-request. Backend JWT validation is implemented; member lookup still requires the
-database owner's resolver. See [security integration](security-integration.md).
+request. Backend JWT validation and a strongly consistent member lookup are
+implemented using `member_id = Cognito sub`. The database owner supplies member
+records; the ECS owner attaches the service to Yueye's internal ALB target group.
+See [security integration](security-integration.md).
 
 The dashed notification path is a proposed responsibility split for the required
 Lambda/SNS services. Its trigger, delivery/retry mechanism, and subscriptions remain

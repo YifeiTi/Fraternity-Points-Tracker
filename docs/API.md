@@ -99,9 +99,12 @@ Validation errors never echo submitted bodies.
 
 Cognito access-token validation is implemented in Yueye's security branch.
 Protected routes return `401` for missing/invalid tokens when configured;
-missing Cognito configuration or a missing member resolver returns `501`.
-Yifei's database integration must supply a Cognito-sub lookup returning member ID,
-role, and active status. Unknown members and insufficient roles return `403`.
+missing Cognito configuration or `MEMBERS_TABLE_NAME` returns `501`.
+The agreed member key is `member_id = Cognito sub`; authentication performs a
+strongly consistent GetItem. Yifei's member-creation implementation must store that
+key, matching `identity_reference`, lowercase `role`, and boolean `active`.
+Unknown members and insufficient roles return `403`; malformed member records
+return a safe `500`. Member creation is still a business-persistence stub.
 Business persistence, concurrency guarantees, and point-award uniqueness remain
 unfinished. See [security integration](security-integration.md).
 

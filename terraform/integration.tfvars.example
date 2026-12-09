@@ -1,0 +1,13 @@
+# Example only. Copy to an ignored .tfvars file and replace deployment values.
+# Confirm the CIDR does not overlap networks you intend to connect.
+backend_vpc_cidr       = "10.42.0.0/16"
+backend_container_port = 8000
+ecs_cluster_name       = "REPLACE_WITH_ECS_CLUSTER_NAME"
+ecs_service_name       = "REPLACE_WITH_ECS_SERVICE_NAME"
+
+# The actual prefix must be available in the selected AWS region.
+cognito_domain_prefix = "choose-a-unique-login-prefix"
+# Local development only. Replace/add exact deployed HTTPS URLs when available.
+cognito_callback_urls = ["http://localhost:5173/"]
+cognito_logout_urls   = ["http://localhost:5173/"]
+frontend_origins      = ["http://localhost:5173", "http://127.0.0.1:5173"]

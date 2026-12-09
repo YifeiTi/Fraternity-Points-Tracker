@@ -1,15 +1,3 @@
-# Supplied by the ECS/network owner: an ALB/NLB listener ARN or Cloud Map service ARN
-# plus an existing VPC link in the same account and region.
-variable "api_private_integration_uri" {
-  type        = string
-  description = "Private HTTP API integration URI (listener or Cloud Map service ARN)"
-}
-
-variable "api_vpc_link_id" {
-  type        = string
-  description = "Existing API Gateway VPC link ID for the ECS private integration"
-}
-
 variable "frontend_origins" {
   type        = list(string)
   description = "Exact browser origins allowed to call the API"
@@ -45,8 +33,8 @@ resource "aws_apigatewayv2_integration" "ecs" {
   integration_type       = "HTTP_PROXY"
   integration_method     = "ANY"
   connection_type        = "VPC_LINK"
-  connection_id          = var.api_vpc_link_id
-  integration_uri        = var.api_private_integration_uri
+  connection_id          = aws_apigatewayv2_vpc_link.backend.id
+  integration_uri        = aws_lb_listener.backend.arn
   payload_format_version = "1.0"
 
   request_parameters = {

@@ -5,31 +5,54 @@ verification, and CloudWatch API/ECS views. It does not deploy resources.
 
 ## Interfaces to confirm with teammates
 
-- **ECS/network:** Set `api_private_integration_uri` to the existing ALB/NLB
-  listener ARN or Cloud Map service ARN and `api_vpc_link_id` to the existing
-  VPC link. They must be in the same AWS account/region as the HTTP API. Keep
-  ECS tasks private; only the chosen listener/service should reach them. The
-  network owner sets security groups and task IAM. Do not grant browser users
-  direct AWS credentials or DynamoDB access.
+- **Network:** This branch now defines the project VPC, two private subnets,
+  internal ALB, IP target group, VPC link, and task security group. It also
+  defines one public subnet and a shared NAT gateway for outbound HTTPS
+  (ECR, CloudWatch, and Cognito JWKS), plus a DynamoDB gateway endpoint.
+  Default CIDR is configurable `10.42.0.0/16`; confirm no overlapping planned
+  network before deployment. The shared NAT is for the course environment;
+  it does not provide independent egress per availability zone. ALB/NAT/EIP
+  incur charges when deployed; nothing is deployed by this branch.
+- **ECS service:** Use `aws_subnet.backend[*].id`,
+  `aws_security_group.ecs_task.id`, `assign_public_ip = false`, and attach
+  `aws_lb_target_group.backend.arn` to the service's `load_balancer` block.
+  The container name must match the task definition and the container port
+  must equal `backend_container_port` (8000 by default). Depend on
+  `aws_lb_listener.backend` before creating the service. ECS manages task IP
+  registration; do not pin task IPs. Preserve these standalone security-group
+  rules; do not mix them with inline ingress/egress rules on the same groups.
+  The ECS owner still supplies the image, task/service definitions, and IAM.
 - **ECS:** Set `ecs_cluster_name` and `ecs_service_name` for the dashboard.
   Pass `AWS_REGION`, `COGNITO_USER_POOL_ID`, and
-  `COGNITO_APP_CLIENT_ID` to the backend task as environment values.
-- **Database:** Implement a lookup by Cognito's immutable `sub`. Set
-  `app.state.member_resolver` to a callable that returns
-  `Principal(member_id, role, active)` or `None`. The chapter record owns
+  `COGNITO_APP_CLIENT_ID`, and `MEMBERS_TABLE_NAME` to the backend task as
+  environment values. Leave `DYNAMODB_ENDPOINT_URL` unset on AWS.
+  Attach the `member_lookup_iam_policy` output to the ECS **task role**;
+  authentication only needs `GetItem` on the existing members table.
+- **Database:** Yueye confirmed the rule `member_id = Cognito sub` on
+  2026-12-08. Authentication now performs a strongly consistent `GetItem`
+  using that key. The chapter record owns
   role and active status. An officer record also requires Cognito `Officer`
   group membership. Create users and add groups through an administrator; the
-  public client cannot create accounts. `POST /members` should save the `sub`
-  as `identity_reference` after verifying that account exists.
-  The current `members` table has `member_id` as its partition key, but does
-  not define an identity lookup. Confirm whether `member_id = sub` is the
-  intended contract or whether the database owner will provide a separate lookup.
-  This branch assumes neither and does not add an index, scan, or new table.
+  public client cannot create accounts. Yifei's `POST /members` implementation
+  must save the verified account's `sub` as both `member_id` and
+  `identity_reference`, plus `display_name`, `role` (`member` or
+  `officer`), and a real boolean `active`. Do not generate a different member
+  ID or grant officer status from the member creation request. Bootstrap the
+  first officer through a trusted administrator (both database role and Cognito
+  Officer group). No users or member records are created automatically.
+  Existing records with different IDs need a reviewed mapping/migration;
+  this code never rewrites them. Missing records get 403; malformed records
+  fail closed with a safe 500. No member cache delays inactivation.
+  The optional `app.state.member_resolver` hook remains for explicit adapters/tests.
 - **Frontend:** The active UI lacks a backend `/me` or profile route and a
-  confirmed Cognito login flow, callback origin/domain, and account provisioning
-  process. `frontend/src/auth.ts` remains a deliberate fail-closed stub.
-  Decide these interfaces before wiring it; do not infer `member_id` from
-  Cognito `sub` or show a role from unverified browser data.
+  implemented login callback. Terraform now provides a classic Cognito hosted UI
+  domain and public OAuth code client (compatible with AWS provider v5).
+  Set `cognito_domain_prefix`, `cognito_callback_urls`, and
+  `cognito_logout_urls`; the example uses local frontend URLs only.
+  Frontend sign-in must use S256 PKCE and validate OAuth state; send the access
+  token to the API, never the ID token. `frontend/src/auth.ts` remains a
+  deliberate fail-closed stub until a verified member-profile route and the
+  frontend callback are wired. Do not show roles from unverified browser data.
 - **CORS:** Set `frontend_origins` to exact deployed frontend origins. Keep
   backend `CORS_ORIGINS` aligned. No wildcard with bearer auth.
 
@@ -38,7 +61,9 @@ with the configured issuer, `token_use=access`, and matching `client_id`.
 The HTTP API JWT authorizer also checks issuer and client audience. Because
 API Gateway can accept an ID token with the same audience, backend validation
 is mandatory and rejects it. Membership and inactive checks remain backend
-responsibilities. A missing resolver returns 501; unknown accounts return 403.
+responsibilities. Missing table configuration returns 501; unknown accounts
+return 403. SDK failures return the existing safe 500 response; no AWS error
+messages, credentials, tokens, or member payloads are logged.
 
 The gateway now exposes the officer attendance routes in the latest API contract:
 `GET /members`, `GET /events/{event_id}/attendance`, and

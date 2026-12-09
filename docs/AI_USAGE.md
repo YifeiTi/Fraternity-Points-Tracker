@@ -166,3 +166,32 @@ and variables.tf. The S3 backend argument typo and existing CI integration issue
 are documented for the infrastructure owner. No AWS deployment or remote-state
 access was performed. Under Node 22.23.5, all 23 frontend tests, TypeScript
 checking, and the Vite production build passed.
+
+## 2026-12-08 — Yueye ALB, Cognito, and member lookup
+
+At Yueye's request, implemented the private ALB/VPC Link and supporting network
+in `terraform/alb.tf` and `network.tf`, replacing the previous external listener
+and VPC link inputs. This includes a VPC, two private subnets, one public NAT
+subnet, one shared NAT gateway, a DynamoDB gateway endpoint, and scoped inbound
+security-group rules. All AWS IDs are resource references. No live resources
+were queried or created. The ECS owner still implements their task/service,
+attaches the IP target group, and supplies task/execution roles and image.
+
+Extended `security.tf` with a classic hosted UI domain, public OAuth code client,
+explicit revocation, and callback/logout URL inputs. Added example local inputs
+and an output GetItem policy for the ECS task role. Frontend callback/PKCE/session
+integration and a member-profile endpoint are not implemented here.
+
+Yueye approved `member_id = Cognito sub`. Added a built-in strongly consistent
+DynamoDB lookup in `backend/auth.py`, with `MEMBERS_TABLE_NAME` configuration
+and a pinned boto3 dependency. Only existing valid chapter records are trusted;
+there is no scan, auto-provisioning, data rewrite, or new members table. Updated
+API/architecture/integration documentation and added SDK Stubber tests for reads,
+inactivation, missing/malformed records, and safe database failure responses.
+
+Validation: 65 backend/seed tests passed. Terraform backend-disabled initialization
+and whole-module validate passed. Mocked Terraform plans verify private ingress,
+current API routes, OAuth settings, and rejection of invalid callback/port inputs.
+Modified Terraform files pass fmt checks. Real deployment, user provisioning,
+frontend login, and ECS connectivity remain untested in AWS. Existing workflow
+and S3 backend issues are documented; no remote push or apply was performed.
