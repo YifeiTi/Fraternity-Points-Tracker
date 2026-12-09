@@ -147,3 +147,22 @@ local server, and Computer Use was not approved for Edge. No live seed or AWS ru
 was performed. Existing Cognito/auth stubs, DynamoDB design, Terraform, IAM,
 teammate-owned workflows, and waitlist/concurrency implementation were untouched.
 Historical notes and earlier AI usage entries remain as history.
+
+## 2026-12-08 — Yueye security branch synchronized with main
+
+Merged upstream main `b222d46`, preserving Yifei's DynamoDB definitions, officer
+attendance workflow, legacy removals, and prior AI disclosures. Updated Yueye's
+API Gateway routes to add active-member listing and attendance GET/POST and remove
+member event-code check-in. The gateway's 15 method/path pairs match FastAPI's
+OpenAPI contract. Added real signed-token tests for officer attendance access,
+inactive/unknown members, missing Officer group, and rejection before member lookup.
+The database lookup remains an explicit teammate interface; no table mapping is
+assumed and no database resources or CI/CD files are changed by this adaptation.
+
+Validation: 57 backend/seed tests passed; Terraform init with backend disabled
+and whole-module validate passed. Yueye's three Terraform files pass fmt checks;
+the repository-wide fmt check reports upstream main.tf, setup.tf, dynamodb.tf,
+and variables.tf. The S3 backend argument typo and existing CI integration issues
+are documented for the infrastructure owner. No AWS deployment or remote-state
+access was performed. Under Node 22.23.5, all 23 frontend tests, TypeScript
+checking, and the Vite production build passed.

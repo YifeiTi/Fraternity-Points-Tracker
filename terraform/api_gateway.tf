@@ -57,7 +57,8 @@ resource "aws_apigatewayv2_integration" "ecs" {
 locals {
   protected_routes = toset([
     "GET /events", "POST /events", "GET /events/{event_id}",
-    "POST /events/{event_id}/check-in",
+    "GET /events/{event_id}/attendance", "POST /events/{event_id}/attendance",
+    "GET /members",
     "GET /members/me/points", "GET /members/me/history",
     "GET /members/{member_id}/points", "GET /members/{member_id}/history",
     "POST /members/{member_id}/points", "POST /members",

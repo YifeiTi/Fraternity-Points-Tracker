@@ -21,7 +21,7 @@ flowchart LR
     Member <-->|Authentication| Cognito
     Member -->|HTTPS and bearer token| Gateway
     Gateway -->|Integration TODO| Backend
-    Backend -->|JWT validation TODO| Cognito
+    Backend -->|JWT signature verification with pool keys| Cognito
     Backend -->|Persistence interface TODO| DB
     Backend -.->|Notification handoff TODO| Lambda
     Lambda -.->|Publish notification TODO| SNS
@@ -32,9 +32,11 @@ flowchart LR
 ```
 
 Networking, security groups, task setup, IAM, and the protected Terraform resources
-remain Yifei's work. Yueye owns API Gateway and CloudWatch. The authentication arrow represents validation
+remain with the infrastructure owner. Yueye owns Security, API Gateway, and
+CloudWatch. The authentication arrow represents validation
 against Cognito's issuer/key material, not a requirement to call Cognito on every
-request. No JWT validation implementation is supplied.
+request. Backend JWT validation is implemented; member lookup still requires the
+database owner's resolver. See [security integration](security-integration.md).
 
 The dashed notification path is a proposed responsibility split for the required
 Lambda/SNS services. Its trigger, delivery/retry mechanism, and subscriptions remain

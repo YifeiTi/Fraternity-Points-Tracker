@@ -21,6 +21,10 @@ verification, and CloudWatch API/ECS views. It does not deploy resources.
   group membership. Create users and add groups through an administrator; the
   public client cannot create accounts. `POST /members` should save the `sub`
   as `identity_reference` after verifying that account exists.
+  The current `members` table has `member_id` as its partition key, but does
+  not define an identity lookup. Confirm whether `member_id = sub` is the
+  intended contract or whether the database owner will provide a separate lookup.
+  This branch assumes neither and does not add an index, scan, or new table.
 - **Frontend:** The active UI lacks a backend `/me` or profile route and a
   confirmed Cognito login flow, callback origin/domain, and account provisioning
   process. `frontend/src/auth.ts` remains a deliberate fail-closed stub.
@@ -36,6 +40,14 @@ API Gateway can accept an ID token with the same audience, backend validation
 is mandatory and rejects it. Membership and inactive checks remain backend
 responsibilities. A missing resolver returns 501; unknown accounts return 403.
 
+The gateway now exposes the officer attendance routes in the latest API contract:
+`GET /members`, `GET /events/{event_id}/attendance`, and
+`POST /events/{event_id}/attendance`. It does not expose the removed
+`POST /events/{event_id}/check-in` route. All protected routes require a valid
+JWT; the backend enforces officer role and active membership. Attendance remains
+separate from point awards. The registrations/waitlist table has no corresponding
+HTTP endpoints yet, so no speculative gateway routes are added.
+
 Gateway access logs contain request ID, route key, status, latency, and
 integration status only. They omit request/response bodies, query strings,
 authorization headers, event codes, and tokens. The 5xx alarm has no SNS action;
@@ -43,13 +55,15 @@ add a notification destination only after ownership and subscriptions are agreed
 
 ## Existing integration blockers
 
-- `terraform/main.tf` currently uses `default_tags = { ... }`, which the
-  installed AWS provider rejects; the owner should change it to a
-  `default_tags { tags = { ... } }` block and format the file.
+- The previous `default_tags` syntax and shell assignment issues have been
+  fixed upstream. The existing S3 backend now uses `use_filelock`, but the
+  supported argument is `use_lockfile`. The backend owner should correct it
+  before real backend initialization. Backend-disabled validation does not check
+  this integration. See [Terraform S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3).
 - PR workflow expects `AWS_ROLE_TO_ASSUME`; main image workflow expects
   `AWS_ROLE_ARN`. Confirm one repository variable or set both deliberately.
-- Main image workflow uses invalid shell assignment `IMAGE = ...`, writes an
-  unkeyed value to `GITHUB_OUTPUT`, and builds from repository root without
+- Main image workflow writes an unkeyed value to `GITHUB_OUTPUT` and builds
+  from repository root without
   `-f backend/Dockerfile`. Its owner should correct these before deployment.
 - The existing Terraform S3 backend bucket/key and ECR repo need confirmation
   against the shared AWS account. This branch does not change them.

@@ -97,10 +97,13 @@ role or inactive caller: `403`; bad input: `400`; missing resource: `404`; confl
 `409`; throttled: `429`; unexpected failure: `500 INTERNAL_ERROR`.
 Validation errors never echo submitted bodies.
 
-Cognito and all business persistence remain explicit `TODO(yifei)` stubs. Protected
-routes return `401` without credentials and `501 NOT_IMPLEMENTED` at unfinished
-boundaries; the demo never bypasses backend authentication. Yifei must implement
-persistence, concurrency guarantees, member mapping, and point-award uniqueness.
+Cognito access-token validation is implemented in Yueye's security branch.
+Protected routes return `401` for missing/invalid tokens when configured;
+missing Cognito configuration or a missing member resolver returns `501`.
+Yifei's database integration must supply a Cognito-sub lookup returning member ID,
+role, and active status. Unknown members and insufficient roles return `403`.
+Business persistence, concurrency guarantees, and point-award uniqueness remain
+unfinished. See [security integration](security-integration.md).
 
 Capacity, registration, FIFO waitlisting, promotion, and notification integration
 remain separate student-owned work. This attendance change does not implement or
