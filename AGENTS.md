@@ -78,7 +78,7 @@ Other areas belong to teammates. Do not edit them unless the request says the ow
 - Never commit secrets, AWS keys, account IDs, or `.env` files. Use `.env.example`.
 - AWS auth in CI is GitHub OIDC only. Never add long-lived access keys.
 - Keep changes small and scoped to the request. Do not touch unrelated files.
-- Log what you generated in `docs/AI_USAGE.md` (file and a one-line description),
+- Log important tasks you've done in AI_USAGE.md, match format and length of existing lines.
   so the team can report AI usage accurately.
 - Development is on Windows with PowerShell, in a OneDrive-synced folder. Give PowerShell
   commands, use `curl.exe` and `python` (not `curl` or `python3`).

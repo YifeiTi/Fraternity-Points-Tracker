@@ -1,6 +1,7 @@
 from typing import Annotated, Generic, Literal, TypeVar
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+#honestly don't know why not to just make these Strings
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")]
 ShortText = Annotated[str, Field(min_length=1, max_length=200)]
 
@@ -94,3 +95,19 @@ class Page(ContractModel, Generic[T]):
 class PageQuery(ContractModel):
     limit: int = Field(default=20, ge=1, le=100)
     cursor: str | None = Field(default=None, min_length=1, max_length=2048)
+
+#Registration Responses I need to add
+
+class RegistrationResponse(ContractModel):
+    event_id: Identifier
+    member_id: Identifier
+    #waitlist stuff
+    status: Literal["registered", "waitlist"] | None = None
+    position: int | None = None
+
+class LeaveResponse(ContractModel):
+    event_id: Identifier
+    member_id: Identifier
+    # return who was promoted off the waitlist or else noone
+    promoted_member_id: Identifier| None = None
+

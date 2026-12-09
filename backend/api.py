@@ -4,11 +4,12 @@ import uuid
 from typing import Annotated
 from fastapi import APIRouter, Depends, Query, HTTPException
 from backend.auth import Principal, require_member, require_officer
+from backend.settings import Settings
 from backend.schemas import (
     AttendanceCreate, AttendanceHistory, AttendanceMember, AttendanceResponse, ErrorResponse,
     EventCreate, EventResponse, HealthResponse, Identifier, InactivateResponse,
     LeaderboardEntry, MemberCreate,
-    MemberResponse, Page, PageQuery, PointsResponse,
+    MemberResponse, Page, PageQuery, PointsResponse, RegistrationResponse, LeaveResponse
 )
 import boto3
 from boto3.dynamodb.conditions import Key, Attr
@@ -20,11 +21,21 @@ Officer = Annotated[Principal, Depends(require_officer)]
 Pagination = Annotated[PageQuery, Query()]
 router = APIRouter(responses={status: {"model": ErrorResponse} for status in (400, 401, 403, 404, 409, 429, 500, 501)})
 
-dynamodb = boto3.resource("dynamodb")
-client = boto3.client("dynamodb")
-events_table = dynamodb.Table("brotherhood-tracker-events")
-attendance_table = dynamodb.Table("brotherhood-tracker-attendance")
-members_table = dynamodb.Table("brotherhood-tracker-members")
+# I am passing in the databse at the global levle when backend start up without using Depends and passing it in as an argument to each
+# Should probably change in the future so tests can be mocked but im lazy
+database_settings = Settings()
+
+database_options = {
+    "region_name": database_settings.aws_region,
+    "endpoint_url": database_settings.dynamodb_endpoint_url,
+}
+
+dynamodb = boto3.resource("dynamodb", **database_options)
+client = boto3.client("dynamodb", **database_options)
+events_table = dynamodb.Table(database_settings.events_table_name)
+attendance_table = dynamodb.Table(database_settings.attendance_table_name)
+members_table = dynamodb.Table(database_settings.members_table_name)
+registrations_table = dynamodb.Table(database_settings.registrations_table_name)
 
 @router.get("/health", response_model=HealthResponse)
 def health():
@@ -46,7 +57,8 @@ def create_event(body: EventCreate, principal: Officer):
         "event_id": str(uuid.uuid4()),
         "name": body.name,
         "starts_at": body.starts_at.astimezone(timezone.utc).isoformat(),
-        "capacity": body.capacity
+        "capacity": body.capacity,
+        "registered_count": 0
     }
     events_table.put_item(Item = event)
     return to_eventResponse(event)
@@ -56,6 +68,7 @@ def create_event(body: EventCreate, principal: Officer):
 @router.get("/events/{event_id}", response_model=EventResponse)
 def get_event(event_id: Identifier, principal: Member):
     return to_eventResponse(get_event_item(event_id))
+
 
 
 @router.get("/events/{event_id}/attendance", response_model=Page[AttendanceResponse])
@@ -79,7 +92,7 @@ def record_attendance(event_id: Identifier, body: AttendanceCreate, principal: O
             # write the attendance row and add the point together, or neither happens
             client.transact_write_items(TransactItems=[
                 {"Put": {
-                    "TableName": "brotherhood-tracker-attendance",
+                    "TableName": attendance_table.name,
                     "Item": {
                         "event_id": {"S": event_id},
                         "member_id": {"S": member_id},
@@ -89,7 +102,7 @@ def record_attendance(event_id: Identifier, body: AttendanceCreate, principal: O
                     "ConditionExpression": "attribute_not_exists(member_id)",  # only once per event
                 }},
                 {"Update": {
-                    "TableName": "brotherhood-tracker-members",
+                    "TableName": members_table.name,
                     "Key": {"member_id": {"S": member_id}},
                     "UpdateExpression": "ADD total_points :one",
                     "ConditionExpression": "attribute_exists(member_id) AND #a = :true",
@@ -170,6 +183,7 @@ def add_member(body: MemberCreate, principal: Officer):
         "identity_reference": body.identity_reference,
         "display_name": body.display_name,
         "active": True,
+        "role": "member",
         "total_points": 0,
     }
     try:
@@ -199,6 +213,107 @@ def inactivate_member(member_id: Identifier, principal: Officer):
             raise HTTPException(404, "Member not found")
         raise
     return InactivateResponse(member_id=member_id)
+
+#Registration Routes
+
+#Choose what to display based on what's in the database
+@router.get("/events/{event_id}/registration")
+def my_registration(event_id: Identifier, principal: Member):
+    member_id = principal.member_id
+    #this is just to check to make sure the event exists
+    get_event_item(event_id)
+
+    # now time to make sure the registration doesn't already exist?
+    reg = registrations_table.get_item(
+        Key={"event_id": event_id, "member_id": member_id}, ConsistentRead=True,
+    ).get("Item")
+    if reg is None:
+        return RegistrationResponse(event_id=event_id, member_id=member_id)
+
+    position = None
+    if reg["status"] =="waitlist":
+        position = waitlist_position(event_id, reg["waitlisted_at"], member_id)
+    return RegistrationResponse(event_id=event_id, member_id=member_id, status = reg["status"], position=position)
+
+@router.post("/events/{event_id}/leave", response_model=LeaveResponse)
+def leave_event(event_id: Identifier, principal: Member):
+    member_id = principal.member_id
+    for attempt in range(5):
+        event, registrations = registration_snapshot(event_id)
+        reg = next((r for r in registrations if r["member_id"] == member_id), None)
+        if reg is None:
+            raise HTTPException(404, "You haven't joined this event")
+
+        waiting = ordered_waitlist(registrations)
+        promoted = waiting[0] if reg["status"] == "registered" and waiting else None
+        count = int(event.get("registered_count", 0))
+        if reg["status"] == "registered" and promoted is None:
+            count -= 1
+
+        actions = [
+            {"Delete": {
+                "TableName": registrations_table.name,
+                "Key": {"event_id": {"S": event_id}, "member_id": {"S": member_id}},
+                "ConditionExpression": "#s = :status",
+                "ExpressionAttributeNames": {"#s": "status"},
+                "ExpressionAttributeValues": {":status": {"S": reg["status"]}},
+            }},
+        ]
+        if promoted is not None:
+            actions.append({"Update": {
+                "TableName": registrations_table.name,
+                "Key": {"event_id": {"S": event_id}, "member_id": {"S": promoted["member_id"]}},
+                "UpdateExpression": "SET #s = :registered REMOVE waitlisted_at",
+                "ConditionExpression": "#s = :waitlist",
+                "ExpressionAttributeNames": {"#s": "status"},
+                "ExpressionAttributeValues": {
+                    ":registered": {"S": "registered"}, ":waitlist": {"S": "waitlist"},
+                },
+            }})
+
+        # Delete, promotion, and the count change commit together. A new join
+        # cannot take the departing member's seat between these operations.
+        if not commit_registration_change(event, count, actions):
+            continue
+        promoted_id = promoted["member_id"] if promoted is not None else None
+        if promoted_id is not None:
+            send_promotion_email(promoted_id, event_id)
+        return LeaveResponse(event_id=event_id, member_id=member_id, promoted_member_id=promoted_id)
+    raise HTTPException(409, "Registrations changed, try again")
+
+@router.post("/events/{event_id}/join", response_model=RegistrationResponse)
+def join_event(event_id: Identifier, principal: Member):
+    member_id = principal.member_id
+    for attempt in range(5):
+        event, registrations = registration_snapshot(event_id)
+        if any(r["member_id"] == member_id for r in registrations):
+            raise HTTPException(409, "Already registered or waitlisted")
+        waiting = ordered_waitlist(registrations)
+        count = int(event.get("registered_count", 0))
+        status = "registered" if count < int(event["capacity"]) and not waiting else "waitlist"
+        now = datetime.now(timezone.utc).isoformat()
+        item = {
+            "event_id": {"S": event_id}, "member_id": {"S": member_id},
+            "status": {"S": status},
+            "joined_at" if status == "registered" else "waitlisted_at": {"S": now},
+        }
+        actions = [
+            {"Put": {
+                "TableName": registrations_table.name,
+                "Item": item,
+                "ConditionExpression": "attribute_not_exists(member_id)",
+            }},
+        ]
+        # Even waitlisting changes the event version. A concurrent leave must
+        # either see this waiter or retry before freeing a seat.
+        if not commit_registration_change(event, count + (status == "registered"), actions):
+            continue
+        return RegistrationResponse(
+            event_id=event_id, member_id=member_id, status=status,
+            position=sum(waitlist_order(r) < (now, member_id) for r in waiting) + 1
+            if status == "waitlist" else None,
+        )
+    raise HTTPException(409, "Registrations changed, try again")
 
 #Helper methods
 def get_event_item(event_id):
@@ -237,6 +352,8 @@ def by_leaderboard_rank(member):
     return (-int(member.get("total_points", 0)), member["display_name"], member["member_id"])
 
 
+#Pagination stuff honestly probably don't need tho for small project
+
 def query_page(table, query, **kwargs):
     # cursor is just dynamo LastEvaluatedKey like last time encoded as a string
     if query.cursor:
@@ -248,7 +365,81 @@ def query_page(table, query, **kwargs):
 
 
 def slice_page(items, query):
-    # for small tables we scan everything, sort it, and then  use an offset as the cursor
+    #For small tables we can scan everything, sort it, and then  use an offset as the cursor
     start = int(query.cursor) if query.cursor else 0
     end = start + query.limit
     return items[start:end], (str(end) if end < len(items) else None)
+
+#Registration helpers
+def event_registrations(event_id):
+    # GSIs lag behind writes. Read the base table consistently for decisions
+    # about seats and FIFO order, including every page for this event.
+    options = {"KeyConditionExpression": Key("event_id").eq(event_id), "ConsistentRead": True}
+    items = []
+    while True:
+        response = registrations_table.query(**options)
+        items.extend(response["Items"])
+        if not response.get("LastEvaluatedKey"):
+            return items
+        options["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+def registration_snapshot(event_id):
+    event = events_table.get_item(Key={"event_id": event_id}, ConsistentRead=True).get("Item")
+    if event is None:
+        raise HTTPException(404, "Event not found")
+    # Read the version BEFORE the rows. Every registration mutation changes it
+    # atomically, so a concurrent mutation makes the later transaction retry.
+    return event, event_registrations(event_id)
+
+
+def commit_registration_change(event, count, actions):
+    version = int(event.get("registration_version", 0))
+    version_condition = (
+        "registration_version = :version" if "registration_version" in event
+        else "attribute_not_exists(registration_version)"
+    )
+    values = {
+        ":next": {"N": str(version + 1)}, ":count": {"N": str(count)},
+        ":capacity": {"N": str(event["capacity"])},
+    }
+    if "registration_version" in event:
+        values[":version"] = {"N": str(version)}
+    event_update = {"Update": {
+        "TableName": events_table.name,
+        "Key": {"event_id": {"S": event["event_id"]}},
+        "UpdateExpression": "SET registered_count = :count, registration_version = :next",
+        "ConditionExpression": f"attribute_exists(event_id) AND #capacity = :capacity AND ({version_condition})",
+        "ExpressionAttributeNames": {"#capacity": "capacity"},
+        "ExpressionAttributeValues": values,
+    }}
+    try:
+        client.transact_write_items(
+            TransactItems=[event_update, *actions], ClientRequestToken=str(uuid.uuid4()),
+        )
+    except ClientError as err:
+        if err.response["Error"]["Code"] != "TransactionCanceledException":
+            raise
+        codes = {r.get("Code") for r in err.response.get("CancellationReasons", [])} - {None, "None"}
+        if codes and codes <= {"ConditionalCheckFailed", "TransactionConflict"}:
+            return False
+        # Throttling, validation, and other failures do not mean the event is full.
+        raise
+    return True
+
+
+def waitlist_order(registration):
+    # A member ID makes ordering deterministic when timestamps are identical.
+    return registration["waitlisted_at"], registration["member_id"]
+
+
+def ordered_waitlist(registrations):
+    return sorted((r for r in registrations if r["status"] == "waitlist"), key=waitlist_order)
+
+def send_promotion_email(member_id, event_id):
+    # placeholder until SES is set up
+    print(f"EMAIL: {member_id} was promoted off the waitlist for event {event_id}")
+
+def waitlist_position(event_id, waitlisted_at, member_id):
+    waiting = ordered_waitlist(event_registrations(event_id))
+    return sum(waitlist_order(r) < (waitlisted_at, member_id) for r in waiting) + 1

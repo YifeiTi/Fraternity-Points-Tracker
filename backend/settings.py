@@ -9,4 +9,7 @@ class Settings(BaseSettings):
     dynamodb_endpoint_url: str | None = None
     cognito_user_pool_id: str | None = None
     cognito_app_client_id: str | None = None
-    # TODO(yifei): Add table configuration after designing persistence.
+    members_table_name: str = "brotherhood-tracker-members"
+    events_table_name: str = "brotherhood-tracker-events"
+    attendance_table_name: str = "brotherhood-tracker-attendance"
+    registrations_table_name: str = "brotherhood-tracker-registrations"

@@ -1,7 +1,8 @@
 # Event Point Tracker API
 
-Updated 2026-12-08: scoped to the RFC demo. Each officer-recorded event attendance
-counts as one point. Paths are relative to the API base URL.
+Updated 2026-12-09: added explicit TODO routes for joining, leaving, and viewing
+registration status. Each officer-recorded event attendance counts as one point.
+Paths are relative to the API base URL.
 
 ## Demo scope and current status
 
@@ -15,11 +16,11 @@ The browser mock currently covers event creation, officer attendance, one point
 per attendance, member history, all-time rankings, and add/inactivate member
 controls from the RFC summary. It is a UI preview, not proof of AWS persistence.
 
-Backend route handlers and Cognito authentication remain explicit student-owned
-stubs. Missing credentials return 401; supplied bearer credentials reach the
-unfinished auth boundary and return 501. Registration, capacity enforcement,
-FIFO promotion, and email integration are still required for the full RFC demo.
-Their route contract and implementation remain TODO(yifei).
+Existing business handlers contain DynamoDB operations, which have not been
+verified against live AWS here. Cognito authentication remains unfinished: missing
+credentials return 401; supplied bearer credentials reach the auth stub and return
+501. Registration routes now exist as explicit TODO(yifei) stubs. Capacity
+enforcement, FIFO promotion, and email integration remain unfinished.
 
 The API and frontend retain the AWS integration boundaries described in
 [architecture.md](architecture.md). Simplifying the UI does not replace the
@@ -27,7 +28,8 @@ planned AWS stack with a browser-only application.
 
 ## Endpoint contract
 
-These are HTTP interfaces, not implemented database operations.
+The three registration interfaces below are stubs; the other business handlers
+have database code. Real authentication and AWS integration are still required.
 
 | Method | Path | Role | Behavior |
 | --- | --- | --- | --- |
@@ -35,6 +37,9 @@ These are HTTP interfaces, not implemented database operations.
 | GET | `/events` | Member | Page of events, sorted by start time then event ID |
 | POST | `/events` | Officer | Create from `{name, starts_at, capacity}`; returns Event with 201 |
 | GET | `/events/{event_id}` | Member | Event information |
+| POST | `/events/{event_id}/join` | Member | TODO: join as the caller; register if space exists, otherwise waitlist |
+| POST | `/events/{event_id}/leave` | Member | TODO: leave as the caller; promote the oldest waitlisted member and email them when a registered place opens |
+| GET | `/events/{event_id}/registration` | Member | TODO: retrieve the caller's registered/waitlisted/not-joined status |
 | GET | `/members` | Officer | Page of active members for attendance selection |
 | GET | `/events/{event_id}/attendance` | Officer | Page of recorded attendance, including now-inactive members |
 | POST | `/events/{event_id}/attendance` | Officer | Record `{member_ids: [...]}`; each attendance represents one point; returns attendance records with 200 |
@@ -49,6 +54,12 @@ records have been removed. There are no semester filters or event-code check-in
 routes. Event responses contain event information only: attendance counts and
 caller attendance flags are not required by the demo. Participation appears in
 the member's history.
+
+The join, leave, and registration-status handlers require an active member and
+currently return 501 NOT_IMPLEMENTED when reached. Caller identity comes from
+`principal.member_id`; these routes take no member ID in a request body. Success
+payloads, status codes, and retry behavior remain TODO(yifei). The stubs make no
+database calls and do not award points or send email.
 
 ## Payloads and validation
 
@@ -102,6 +113,6 @@ or inactive caller: 403; bad input: 400; missing resource: 404; conflict: 409;
 throttling: 429; unexpected failure: 500 INTERNAL_ERROR; unfinished integration:
 501 NOT_IMPLEMENTED. Validation errors never echo submitted bodies.
 
-Backend Cognito, DynamoDB operations, registration/waitlist rules, notifications,
-and AWS deployment are unfinished integration work. The mock never bypasses
-backend authentication.
+Backend Cognito, live DynamoDB verification, registration/waitlist rules,
+notifications, and AWS deployment remain unfinished integration work. The mock
+never bypasses backend authentication.
