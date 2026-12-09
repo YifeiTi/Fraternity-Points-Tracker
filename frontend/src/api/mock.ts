@@ -1,20 +1,11 @@
 /** Browser-memory demo behavior only. This is not a DynamoDB schema or backend. */
-import type { Attendance, Award, ChapterEvent, EventInput, Member, Page, PageQuery, Session, TrackerApi } from '../types';
+import type { Attendance, ChapterEvent, Member, Page, PageQuery, Session, TrackerApi } from '../types';
 import { ApiError } from './http';
 
-type DemoEvent = EventInput & { event_id: string };
 const fail = (status: number, code: string, message: string): never => { throw new ApiError(status, code, message); };
 const text = (value: string) => typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 200;
 
-export function inSemester(iso: string, term: 'winter' | 'spring', year: number): boolean {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(iso));
-  const part = (name: string) => Number(parts.find(item => item.type === name)?.value);
-  const day = part('month') * 100 + part('day');
-  return part('year') === year && (term === 'winter' ? day >= 820 && day <= 1215 : day >= 106 && day <= 430);
-}
-
 export function createMockApi(getSession: () => Session | null, now = () => new Date()): TrackerApi {
-  const year = now().getFullYear();
   const members: Member[] = [
     { member_id: 'officer-alex', display_name: 'Alex Rivera', identity_reference: 'demo-alex', active: true },
     { member_id: 'member-jordan', display_name: 'Jordan Lee', identity_reference: 'demo-jordan', active: true },
@@ -22,15 +13,11 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
     { member_id: 'member-taylor', display_name: 'Taylor Brooks', identity_reference: 'demo-taylor', active: true },
     { member_id: 'member-sam', display_name: 'Sam Chen', identity_reference: 'demo-sam', active: false },
   ];
-  const events: DemoEvent[] = [
-    { event_id: 'event-service', name: 'Community service morning', starts_at: new Date(now().getTime() + 2 * 86400000).toISOString() },
-    { event_id: 'event-chapter', name: 'Weekly chapter meeting', starts_at: new Date(now().getTime() + 4 * 86400000).toISOString() },
-    { event_id: 'event-study', name: 'Study night', starts_at: new Date(now().getTime() + 6 * 86400000).toISOString() },
+  const events: ChapterEvent[] = [
+    { event_id: 'event-service', name: 'Community service morning', starts_at: new Date(now().getTime() + 2 * 86400000).toISOString(), capacity: 2 },
+    { event_id: 'event-chapter', name: 'Weekly chapter meeting', starts_at: new Date(now().getTime() + 4 * 86400000).toISOString(), capacity: 20 },
+    { event_id: 'event-study', name: 'Study night', starts_at: new Date(now().getTime() + 6 * 86400000).toISOString(), capacity: 10 },
   ];
-  const awards: Award[] = members.flatMap((member, index) => [
-    { award_id: `award-winter-${index}`, member_id: member.member_id, amount: [12, 10, 12, 8, 6][index], reason: 'Chapter service contributions', event_id: null, awarded_at: `${year}-10-04T16:00:00Z` },
-    { award_id: `award-spring-${index}`, member_id: member.member_id, amount: [8, 7, 8, 5, 4][index], reason: 'Spring chapter contributions', event_id: null, awarded_at: `${year}-02-10T16:00:00Z` },
-  ]);
   const attendance: Attendance[] = [];
   let sequence = 100;
   const id = (prefix: string) => `${prefix}-${++sequence}`;
@@ -41,16 +28,6 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
     if (!member(session.member_id).active) fail(403, 'FORBIDDEN', 'This membership is inactive');
     if (officer && session.role !== 'officer') fail(403, 'FORBIDDEN', 'An officer role is required');
     return session;
-  }
-  function target(memberId = 'me') {
-    const session = caller(memberId !== 'me');
-    return member(memberId === 'me' ? session.member_id : memberId).member_id;
-  }
-  function visible(item: DemoEvent): ChapterEvent {
-    const session = caller();
-    return { event_id: item.event_id, name: item.name, starts_at: item.starts_at,
-      attendance_count: attendance.filter(row => row.event_id === item.event_id).length,
-      checked_in: attendance.some(row => row.event_id === item.event_id && row.member_id === session.member_id) };
   }
   function page<T>(items: T[], query: PageQuery = {}, filter: string): Page<T> {
     const limit = query.limit ?? 20;
@@ -68,15 +45,16 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
   return {
     async listEvents(query) {
       caller();
-      return page([...events].sort((a, b) => a.starts_at.localeCompare(b.starts_at) || a.event_id.localeCompare(b.event_id)).map(visible), query, 'events');
+      return page([...events].sort((a, b) => a.starts_at.localeCompare(b.starts_at) || a.event_id.localeCompare(b.event_id)), query, 'events');
     },
-    async getEvent(eventId) { caller(); return visible(event(eventId)); },
+    async getEvent(eventId) { caller(); return { ...event(eventId) }; },
     async createEvent(body) {
       caller(true);
       if (!text(body.name) || !Number.isFinite(Date.parse(body.starts_at)) || !/(Z|[+-]\d{2}:\d{2})$/.test(body.starts_at)) fail(400, 'INVALID_REQUEST', 'Supply a name and timezone-aware date');
-      const created: DemoEvent = { name: body.name.trim(), starts_at: body.starts_at, event_id: id('event') };
+      if (!Number.isInteger(body.capacity) || body.capacity < 1) fail(400, 'INVALID_REQUEST', 'Capacity must be a positive whole number');
+      const created: ChapterEvent = { name: body.name.trim(), starts_at: body.starts_at, capacity: body.capacity, event_id: id('event') };
       events.push(created);
-      return visible(created);
+      return { ...created };
     },
     async listActiveMembers(query) {
       caller(true);
@@ -104,33 +82,22 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
         return { ...record };
       });
     },
-    async awardPoints(memberId, body) {
-      caller(true);
-      if (!Number.isInteger(body.amount) || body.amount < 1 || !text(body.reason) || (body.event_id != null && body.amount !== 1)) fail(400, 'INVALID_REQUEST', 'Use positive whole points; event awards must be exactly 1');
-      if (!member(memberId).active) fail(409, 'INACTIVE_MEMBER', 'Cannot award points to an inactive member');
-      if (body.event_id != null) {
-        event(body.event_id);
-        if (awards.some(row => row.member_id === memberId && row.event_id === body.event_id)) fail(409, 'ALREADY_AWARDED', 'Member already received this event point');
-      }
-      const award = { ...body, reason: body.reason.trim(), event_id: body.event_id ?? null, member_id: memberId, award_id: id('award'), awarded_at: now().toISOString() };
-      awards.push(award);
-      return { ...award };
+    async points() {
+      const { member_id } = caller();
+      return { member_id, total_points: attendance.filter(row => row.member_id === member_id).length };
     },
-    async points(memberId) {
-      const member_id = target(memberId);
-      return { member_id, total_points: awards.filter(row => row.member_id === member_id).reduce((sum, row) => sum + row.amount, 0) };
-    },
-    async history(memberId, query) {
-      const member_id = target(memberId);
-      return page(awards.filter(row => row.member_id === member_id).sort((a, b) => b.awarded_at.localeCompare(a.awarded_at) || a.award_id.localeCompare(b.award_id)), query, `history:${member_id}`);
+    async history(query) {
+      const { member_id } = caller();
+      const rows = attendance.filter(row => row.member_id === member_id)
+        .map(row => ({ ...row, event_name: event(row.event_id).name }))
+        .sort((a, b) => b.recorded_at.localeCompare(a.recorded_at) || a.event_id.localeCompare(b.event_id));
+      return page(rows, query, `history:${member_id}`);
     },
     async leaderboard(query) {
       caller();
-      if (!['all_time', 'semester'].includes(query.scope) || (query.scope === 'semester' && (!['winter', 'spring'].includes(query.term ?? '') || !Number.isInteger(query.year) || query.year! < 1900 || query.year! > 9999)) || (query.scope === 'all_time' && (query.term !== undefined || query.year !== undefined))) fail(400, 'INVALID_REQUEST', 'Choose a valid scope, semester, and year');
-      const filtered = awards.filter(row => query.scope === 'all_time' || inSemester(row.awarded_at, query.term!, query.year!));
-      const rows = members.map(row => ({ member_id: row.member_id, display_name: row.display_name, active: row.active, total_points: filtered.filter(award => award.member_id === row.member_id).reduce((sum, award) => sum + award.amount, 0) }));
+      const rows = members.map(row => ({ member_id: row.member_id, display_name: row.display_name, active: row.active, total_points: attendance.filter(record => record.member_id === row.member_id).length }));
       rows.sort((a, b) => b.total_points - a.total_points || a.display_name.toLowerCase().localeCompare(b.display_name.toLowerCase()) || a.member_id.localeCompare(b.member_id));
-      return page(rows, query, `leaderboard:${query.scope}:${query.term ?? ''}:${query.year ?? ''}`);
+      return page(rows, query, 'leaderboard');
     },
     async addMember(body) {
       caller(true);

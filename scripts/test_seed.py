@@ -16,14 +16,44 @@ def test_dry_run_never_constructs_http_client(monkeypatch, capsys):
         pytest.fail("Dry run must not contact the API")
     monkeypatch.setattr(seed, "Client", forbidden)
     assert seed.main([]) == 0
-    assert "DRY RUN" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "DRY RUN" in output
+    assert "one point each" in output
+    assert "POST /members/{member_id}/points" not in output
 
 
 def test_seed_records_selected_members_using_officer_token():
     calls = []
     class FakeClient:
+        def __init__(self):
+            self.attendees = set()
+
         def request(self, method, path, token=None, body=None):
             calls.append((method, path, token, body))
+            if path == "/members":
+                return {"member_id": "member-" + body["identity_reference"].split("-")[-1]}
+            if path == "/members/me/points":
+                member_id = "member-" + token.split("-")[-1]
+                return {"member_id": member_id, "total_points": int(member_id in self.attendees)}
+            if path == "/events" and method == "POST":
+                return {"event_id": "event-seed"}
+            if path.endswith("/attendance"):
+                self.attendees.update(body["member_ids"])
+                return [{"member_id": member_id, "event_id": "event-seed"} for member_id in body["member_ids"]]
+            return {}
+    seed.apply_seed(FakeClient(), credentials())
+    attendance = [call for call in calls if call[1].endswith("/attendance")]
+    assert attendance == [("POST", "/events/event-seed/attendance", "test-officer", {"member_ids": ["member-1", "member-2"]})]
+    assert not any(call[1].endswith(("/join", "/leave", "/check-in")) for call in calls)
+    assert not any(call[0] == "POST" and call[1].endswith("/points") for call in calls)
+    assert [call[2] for call in calls if call[1] == "/members/me/points"] == ["test-member-1", "test-member-2", "test-member-3"] * 2
+    assert all("check_in_code" not in call[3] for call in calls if call[0] == "POST" and call[1] == "/events")
+    assert all(call[3]["capacity"] == 2 for call in calls if call[0] == "POST" and call[1] == "/events")
+
+
+def test_seed_rejects_attendance_that_does_not_produce_one_point():
+    class MissingPointsClient:
+        def request(self, method, path, token=None, body=None):
             if path == "/members":
                 return {"member_id": "member-" + body["identity_reference"].split("-")[-1]}
             if path == "/members/me/points":
@@ -33,11 +63,9 @@ def test_seed_records_selected_members_using_officer_token():
             if path.endswith("/attendance"):
                 return [{"member_id": member_id, "event_id": "event-seed"} for member_id in body["member_ids"]]
             return {}
-    seed.apply_seed(FakeClient(), credentials())
-    attendance = [call for call in calls if call[1].endswith("/attendance")]
-    assert attendance == [("POST", "/events/event-seed/attendance", "test-officer", {"member_ids": ["member-1", "member-2"]})]
-    assert not any(call[1].endswith(("/join", "/leave", "/check-in")) for call in calls)
-    assert all("check_in_code" not in call[3] for call in calls if call[0] == "POST" and call[1] == "/events")
+
+    with pytest.raises(seed.SeedError, match="expected member points"):
+        seed.apply_seed(MissingPointsClient(), credentials())
 
 
 

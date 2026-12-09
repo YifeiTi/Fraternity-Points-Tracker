@@ -41,12 +41,12 @@ export default function AttendancePanel({ events, revision, run, busy }: {
     void run(async () => {
       await api.recordAttendance(eventId, ids);
       setSelected(new Set());
-      return `Attendance recorded for ${ids.length} member${ids.length === 1 ? '' : 's'}. Points are awarded separately.`;
+      return `Attendance recorded for ${ids.length} member${ids.length === 1 ? '' : 's'}. Each recorded attendance counts as one point.`;
     });
   }
 
   return <section className="panel"><h2>Record attendance</h2>
-    <p className="muted">Choose an event and select the active members who attended. Existing attendance stays recorded.</p>
+    <p className="muted">Choose an event and select the active members who attended. Each member receives one point for attending this event. Existing attendance stays recorded and counts only once.</p>
     {!events.length ? <p className="empty">Create an event first.</p> : <form onSubmit={submit}>
       <label>Attendance event<select value={eventId} disabled={busy} onChange={event => setChoice(event.target.value)}>
         {events.map(event => <option key={event.event_id} value={event.event_id}>{event.name}</option>)}

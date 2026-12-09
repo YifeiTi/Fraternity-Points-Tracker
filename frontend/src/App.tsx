@@ -2,17 +2,17 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, allPages } from './api';
 import { auth, demoAccounts, mockMode } from './auth';
 import AttendancePanel, { type Run } from './AttendancePanel';
-import type { Award, ChapterEvent, LeaderboardEntry, LeaderboardQuery, Session } from './types';
+import type { AttendanceHistory, ChapterEvent, LeaderboardEntry, Session } from './types';
 
 const date = (value: string) => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Please try again.';
 const data = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); return new FormData(event.currentTarget); };
 const value = (form: FormData, key: string) => String(form.get(key) ?? '').trim();
 
-function History({ awards }: { awards: Award[] }) {
-  return awards.length ? <div className="table-scroll"><table><thead><tr><th>Contribution</th><th>Awarded</th><th>Event</th><th className="number">Points</th></tr></thead><tbody>
-    {awards.map(award => <tr key={award.award_id}><td>{award.reason}</td><td>{date(award.awarded_at)}</td><td className="muted">{award.event_id ?? 'Independent award'}</td><td className="number positive">+{award.amount}</td></tr>)}
-  </tbody></table></div> : <p className="empty">No points awarded yet. Your contributions will appear here.</p>;
+function History({ records }: { records: AttendanceHistory[] }) {
+  return records.length ? <div className="table-scroll"><table><thead><tr><th>Event</th><th>Attendance recorded</th><th className="number">Points</th></tr></thead><tbody>
+    {records.map(record => <tr key={`${record.event_id}:${record.member_id}`}><td>{record.event_name}</td><td>{date(record.recorded_at)}</td><td className="number positive">+1</td></tr>)}
+  </tbody></table></div> : <p className="empty">No attendance recorded yet. Each event you attend earns one point when an officer records it.</p>;
 }
 
 function Login({ onLogin }: { onLogin: (session: Session) => void }) {
@@ -32,28 +32,17 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
 }
 
 function OfficerPanel({ events, revision, run, busy }: { events: ChapterEvent[]; revision: number; run: Run; busy: boolean }) {
-  const [lookup, setLookup] = useState<{ id: string; total: number; awards: Award[] } | null>(null);
-  const [awardEvent, setAwardEvent] = useState('');
-  const eventOptions = events.map(event => <option key={event.event_id} value={event.event_id}>{event.name}</option>);
   return <div className="officer-grid">
-    <section className="panel"><h2>Create an event</h2><p className="muted">Set the event name and date. Officers record attendance from the member list.</p><form onSubmit={event => {
+    <section className="panel"><h2>Create an event</h2><p className="muted">Set the event name, date, and capacity.</p><form onSubmit={event => {
       const form = data(event), element = event.currentTarget;
-      void run(async () => { const created = await api.createEvent({ name: value(form, 'name'), starts_at: new Date(value(form, 'starts_at')).toISOString() }); element.reset(); return `Created ${created.name}.`; });
-    }}><fieldset disabled={busy}><label>Event name<input name="name" required maxLength={200} placeholder="Community service morning" /></label><div className="form-row"><label>Date and time (your local time)<input type="datetime-local" name="starts_at" required /></label></div><button className="primary">Create event</button></fieldset></form></section>
+      void run(async () => { const created = await api.createEvent({ name: value(form, 'name'), starts_at: new Date(value(form, 'starts_at')).toISOString(), capacity: Number(value(form, 'capacity')) }); element.reset(); return `Created ${created.name}.`; });
+    }}><fieldset disabled={busy}><label>Event name<input name="name" required maxLength={200} placeholder="Community service morning" /></label><div className="form-row"><label>Date and time (your local time)<input type="datetime-local" name="starts_at" required /></label><label>Capacity<input type="number" name="capacity" min={1} step={1} defaultValue={2} required /></label></div><button className="primary">Create event</button></fieldset></form></section>
     <AttendancePanel events={events} revision={revision} run={run} busy={busy} />
-    <section className="panel"><h2>Award points</h2><p className="muted">One point per member per event. Independent awards may have more.</p><form onSubmit={event => {
-      const form = data(event);
-      void run(async () => { const award = await api.awardPoints(value(form, 'member_id'), { amount: awardEvent ? 1 : Number(value(form, 'amount')), reason: value(form, 'reason'), event_id: awardEvent || null }); return `Awarded ${award.amount} point${award.amount === 1 ? '' : 's'}.`; });
-    }}><fieldset disabled={busy}><label>Member ID<input name="member_id" required placeholder="member-jordan" /></label><label>Event<select value={awardEvent} onChange={event => setAwardEvent(event.target.value)}><option value="">Independent award (no event)</option>{eventOptions}</select></label><div className="form-row"><label>Points{awardEvent ? <input value="1" readOnly aria-label="Points" /> : <input name="amount" type="number" min={1} step={1} defaultValue={1} required />}</label><label>Reason<input name="reason" required maxLength={200} placeholder="Chapter service" /></label></div><button className="primary">Award points</button></fieldset></form></section>
-    <section className="panel"><h2>Member lookup</h2><p className="muted">View any member’s total and award history, including inactive members.</p><form onSubmit={event => {
-      const form = data(event), id = value(form, 'member_id'); setLookup(null);
-      void run(async () => { const [points, awards] = await Promise.all([api.points(id), allPages(query => api.history(id, query))]); setLookup({ id, total: points.total_points, awards }); return 'Member history loaded.'; });
-    }}><fieldset disabled={busy}><label>Member ID<input name="member_id" required placeholder="member-jordan" /></label><button className="secondary">View member</button></fieldset></form>{lookup && <div className="lookup-result"><h3>{lookup.id} · {lookup.total} points</h3><History awards={lookup.awards} /></div>}</section>
     <section className="panel"><h2>Add a member</h2><p className="muted">Link an existing account to a chapter record.</p><form onSubmit={event => {
       const form = data(event), element = event.currentTarget;
       void run(async () => { const member = await api.addMember({ display_name: value(form, 'display_name'), identity_reference: value(form, 'identity_reference') }); element.reset(); return `Added ${member.display_name}. Member ID: ${member.member_id}`; });
     }}><fieldset disabled={busy}><label>Display name<input name="display_name" required maxLength={200} /></label><label>Existing account reference<input name="identity_reference" required maxLength={200} /></label><button className="secondary">Add member</button></fieldset></form></section>
-    <section className="panel"><h2>Inactivate a member</h2><p className="muted">Removes the member from future attendance selection. Attendance and award history stay available.</p><form onSubmit={event => {
+    <section className="panel"><h2>Inactivate a member</h2><p className="muted">Removes the member from future attendance selection. Attendance history and earned points stay available.</p><form onSubmit={event => {
       const form = data(event);
       void run(async () => { await api.inactivateMember(value(form, 'member_id')); return 'Member inactive. Existing attendance and points are preserved.'; });
     }}><fieldset disabled={busy}><label>Member ID<input name="member_id" required placeholder="member-casey" /></label><label className="checkbox"><input type="checkbox" required /> I intend to inactivate this member.</label><button className="danger-button">Inactivate member</button></fieldset></form></section>
@@ -62,15 +51,12 @@ function OfficerPanel({ events, revision, run, busy }: { events: ChapterEvent[];
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(auth.getSession());
-  const [page, setPage] = useState('Overview');
+  const [page, setPage] = useState('Events');
   const [refresh, setRefresh] = useState(0);
   const [events, setEvents] = useState<ChapterEvent[]>([]);
-  const [history, setHistory] = useState<Award[]>([]);
+  const [history, setHistory] = useState<AttendanceHistory[]>([]);
   const [board, setBoard] = useState<LeaderboardEntry[]>([]);
   const [points, setPoints] = useState(0);
-  const [scope, setScope] = useState<'all_time' | 'semester'>('all_time');
-  const [term, setTerm] = useState<'winter' | 'spring'>('winter');
-  const [year, setYear] = useState(new Date().getFullYear());
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -79,13 +65,12 @@ export default function App() {
   useEffect(() => {
     if (!session) return;
     let cancelled = false; setLoading(true); setError('');
-    const filter: LeaderboardQuery = scope === 'semester' ? { scope, term, year } : { scope };
-    Promise.all([api.points(), allPages(query => api.listEvents(query)), allPages(query => api.history(undefined, query)), allPages(query => api.leaderboard({ ...filter, ...query }))])
-      .then(([total, eventList, awards, rankings]) => { if (!cancelled) { setPoints(total.total_points); setEvents(eventList); setHistory(awards); setBoard(rankings); } })
+    Promise.all([api.points(), allPages(query => api.listEvents(query)), allPages(query => api.history(query)), allPages(query => api.leaderboard(query))])
+      .then(([total, eventList, records, rankings]) => { if (!cancelled) { setPoints(total.total_points); setEvents(eventList); setHistory(records); setBoard(rankings); } })
       .catch(error => { if (!cancelled) { setError(message(error)); setBoard([]); } })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [session, refresh, scope, term, year]);
+  }, [session, refresh]);
 
   const run: Run = async operation => {
     setBusy(true); setError(''); setNotice('');
@@ -93,20 +78,17 @@ export default function App() {
     catch (error) { setError(message(error)); }
     finally { setBusy(false); }
   };
-  if (!session) return <Login onLogin={session => { setSession(session); setPage('Overview'); setNotice(''); setError(''); }} />;
-  const tabs = ['Overview', 'Events', 'Point history', 'Leaderboard', ...(session.role === 'officer' ? ['Officer tools'] : [])];
-  const attended = events.filter(event => event.checked_in).length;
-  const displayEvents = page === 'Overview' ? events.slice(0, 3) : events;
+  if (!session) return <Login onLogin={session => { setSession(session); setPage('Events'); setNotice(''); setError(''); }} />;
+  const tabs = ['Events', 'Point history', 'Leaderboard', ...(session.role === 'officer' ? ['Officer tools'] : [])];
 
   return <div className="app-shell"><aside className="sidebar"><div className="brand"><span className="brand-mark">C</span> CHAPTER</div><p className="sidebar-label">Your chapter space</p><nav aria-label="Main navigation">{tabs.map(tab => <button key={tab} aria-current={page === tab ? 'page' : undefined} className={page === tab ? 'nav-item selected' : 'nav-item'} onClick={() => setPage(tab)}>{tab}</button>)}</nav><div className="sidebar-bottom"><p>Participation builds<br /><strong>belonging.</strong></p><span>Event Point Tracker</span></div></aside>
     <div className="workspace"><header className="topbar"><span>{page}</span><div className="account"><span className="avatar">{session.display_name.split(' ').map(name => name[0]).join('')}</span><div><strong>{session.display_name}</strong><small>{session.role}</small></div><button className="text-button" onClick={() => void auth.signOut().then(() => { setSession(null); setEvents([]); setHistory([]); setBoard([]); setPoints(0); })}>Sign out</button></div></header>
       <main className="content">{mockMode && <div className="demo-banner"><strong>Demo workspace</strong><span>Fictional data · changes reset on refresh</span></div>}
-        <div className="page-heading"><div><p className="eyebrow">{page === 'Overview' ? 'Your participation, at a glance' : 'Event Point Tracker'}</p><h1>{page === 'Overview' ? `Welcome back, ${session.display_name.split(' ')[0]}.` : page}</h1><p className="muted">{page === 'Overview' ? 'Every contribution makes your chapter stronger.' : page === 'Events' ? 'Browse chapter events. An officer records who attended.' : page === 'Point history' ? 'A record of the points officers have awarded you.' : page === 'Leaderboard' ? 'Recognizing contributions across the chapter.' : 'Keep events, attendance, and member contributions up to date.'}</p></div><button className="secondary" disabled={loading || busy} onClick={() => setRefresh(current => current + 1)}>Refresh</button></div>
+        <div className="page-heading"><div><p className="eyebrow">Event Point Tracker</p><h1>{page}</h1><p className="muted">{page === 'Events' ? 'Chapter events and their capacity.' : page === 'Point history' ? 'One point for every event an officer records you attending.' : page === 'Leaderboard' ? 'Chapter participation ranked by total points.' : 'Create events, record attendance, and manage membership.'}</p></div><button className="secondary" disabled={loading || busy} onClick={() => setRefresh(current => current + 1)}>Refresh</button></div>
         {notice && <div className="notice" role="status">{notice}</div>}{error && <div className="notice error" role="alert">{error}</div>}{loading && <p role="status" className="muted">Loading chapter activity…</p>}
-        {page === 'Overview' && <div className="stats"><section className="stat featured"><span>All-time points</span><strong>{points}</strong><small>Your contributions, recognized</small></section><section className="stat"><span>Events attended</span><strong>{attended}</strong><small>Recorded by an officer</small></section></div>}
-        {(page === 'Overview' || page === 'Events') && <section className="panel"><div className="section-heading"><h2>{page === 'Overview' ? 'Coming up in your chapter' : 'Chapter events'}</h2>{page === 'Overview' && <button className="text-button" onClick={() => setPage('Events')}>View all events</button>}</div>{!events.length && !loading && <p className="empty">No events yet. An officer can create the first one.</p>}<div className="event-list">{displayEvents.map(event => <article className="event-row" key={event.event_id}><div className="event-date"><strong>{new Date(event.starts_at).getDate()}</strong><span>{new Date(event.starts_at).toLocaleString('en-US', { month: 'short' })}</span></div><div className="event-info"><h3>{event.name}</h3><p>{date(event.starts_at)}</p><small>{event.attendance_count} attended</small></div><div className="event-action">{event.checked_in ? <span className="badge checked-in">Attended</span> : <span className="muted">Attendance not recorded</span>}</div></article>)}</div></section>}
-        {(page === 'Point history' || page === 'Overview') && <section className="panel"><div className="section-heading"><h2>{page === 'Overview' ? 'Recent contributions' : `Your awards · ${points} points`}</h2>{page === 'Overview' && <button className="text-button" onClick={() => setPage('Point history')}>View history</button>}</div><History awards={page === 'Overview' ? history.slice(0, 4) : history} /></section>}
-        {page === 'Leaderboard' && <section className="panel"><div className="filters"><label>View<select value={scope} onChange={event => setScope(event.target.value as typeof scope)}><option value="all_time">All-time</option><option value="semester">Semester</option></select></label>{scope === 'semester' && <><label>Semester<select value={term} onChange={event => setTerm(event.target.value as typeof term)}><option value="winter">Winter · Aug 20–Dec 15</option><option value="spring">Spring · Jan 6–Apr 30</option></select></label><label>Year<input type="number" min={1900} max={9999} value={year} onChange={event => setYear(Number(event.target.value))} /></label></>}</div><p className="muted">{scope === 'semester' ? 'Counted by award date in Eastern time. Both boundary dates are included.' : 'All points across every semester.'} Inactive members remain visible; ties are alphabetical.</p><div className="table-scroll"><table><thead><tr><th>Position</th><th>Member</th><th>Status</th><th className="number">Points</th></tr></thead><tbody>{board.map((member, index) => <tr className={member.member_id === session.member_id ? 'your-row' : ''} key={member.member_id}><td className="rank">{index + 1}</td><td><strong>{member.display_name}{member.member_id === session.member_id ? ' (you)' : ''}</strong><small className="member-id">{member.member_id}</small></td><td><span className="badge">{member.active ? 'Active' : 'Inactive'}</span></td><td className="number"><strong>{member.total_points}</strong></td></tr>)}</tbody></table></div>{!board.length && !loading && <p className="empty">No leaderboard entries available.</p>}</section>}
+        {page === 'Events' && <section className="panel"><h2>Chapter events</h2>{!events.length && !loading && <p className="empty">No events yet. An officer can create the first one.</p>}<div className="event-list">{events.map(event => <article className="event-row" key={event.event_id}><div className="event-date"><strong>{new Date(event.starts_at).getDate()}</strong><span>{new Date(event.starts_at).toLocaleString('en-US', { month: 'short' })}</span></div><div className="event-info"><h3>{event.name}</h3><p>{date(event.starts_at)}</p><small>Capacity: {event.capacity}</small></div></article>)}</div></section>}
+        {page === 'Point history' && <section className="panel"><h2>Your attendance · {points} points</h2><History records={history} /></section>}
+        {page === 'Leaderboard' && <section className="panel"><p className="muted">One point per recorded event attendance. Ties are alphabetical.</p><div className="table-scroll"><table><thead><tr><th>Position</th><th>Member</th><th>Status</th><th className="number">Points</th></tr></thead><tbody>{board.map((member, index) => <tr className={member.member_id === session.member_id ? 'your-row' : ''} key={member.member_id}><td className="rank">{index + 1}</td><td><strong>{member.display_name}{member.member_id === session.member_id ? ' (you)' : ''}</strong><small className="member-id">{member.member_id}</small></td><td><span className="badge">{member.active ? 'Active' : 'Inactive'}</span></td><td className="number"><strong>{member.total_points}</strong></td></tr>)}</tbody></table></div>{!board.length && !loading && <p className="empty">No leaderboard entries available.</p>}</section>}
         {page === 'Officer tools' && session.role === 'officer' && <OfficerPanel events={events} revision={refresh} run={run} busy={busy || loading} />}
         <footer>Chapter participation, thoughtfully tracked.</footer>
       </main></div></div>;

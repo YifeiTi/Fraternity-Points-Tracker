@@ -1,9 +1,10 @@
 # Event Point Tracker
 
 A fraternity chapter points and attendance tracker for the CS 1660/2060 cloud
-computing final project. Members view events, points, award history, and leaderboards.
-Officers create events, select active members to record attendance, award points,
-and manage chapter membership. Event passwords are no longer used.
+computing final project. Members view events, attendance points, history, and
+leaderboards. Officers create events, select active members to record attendance,
+and manage chapter membership. Each recorded event attendance counts as one point.
+Event passwords are no longer used.
 
 The target stack is React/Vite, FastAPI on ECS Fargate, DynamoDB, Cognito, S3, API
 Gateway, Lambda, SNS, and CloudWatch, with Terraform and AWS region `us-east-1`.
@@ -13,7 +14,7 @@ and [AI usage log](docs/AI_USAGE.md) describe the contract and ownership boundar
 ## What works now
 
 - A standalone browser demo with member/officer sign-in, officer-recorded attendance,
-  points/history, both leaderboard views, and officer forms.
+  points/history, an all-time leaderboard, and officer forms.
 - FastAPI `/health`, request/response models, validation, consistent errors, and
   role guards. Database operations and Cognito authentication remain explicit stubs.
 - A non-root backend image, DynamoDB Local Compose configuration, API-only seed
@@ -44,8 +45,12 @@ resets it.
 
 As Alex, open **Officer tools**, choose an event under **Record attendance**, select
 Jordan and Casey, and submit. Previously recorded attendees stay checked and cannot
-be removed by this form. Sign out and enter as Jordan to see **Attended** on the event.
-Recording attendance does not change points; award them separately in Officer tools.
+be removed by this form. Sign out and enter as Jordan to see the event in Point history.
+Recording attendance immediately gives each attendee one point for that event.
+Repeated recording counts only once. The demo starts everyone at zero points;
+there is no manual point-giving form or independent award.
+Participation is shown in Point history. Events show the event name, date, and
+capacity; optional attendance totals and caller attendance badges have been removed.
 The leaderboard displays member IDs for officer forms. Demo identities are not
 Cognito identities and must not be used as real tokens.
 
@@ -97,8 +102,8 @@ required, which avoids PowerShell activation-policy issues.
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend/requirements-dev.txt
 $env:CORS_ORIGINS = '["http://localhost:5173","http://127.0.0.1:5173"]'
-$env:SEMESTER_TIMEZONE = 'America/New_York'
 $env:AWS_REGION = 'us-east-1'
+$env:AWS_DEFAULT_REGION = 'us-east-1'
 $env:DYNAMODB_ENDPOINT_URL = 'http://localhost:8001'
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 ```
@@ -109,9 +114,9 @@ In another terminal at the repository root:
 .\.venv\Scripts\python.exe -m pytest backend/tests scripts/test_seed.py -q
 ```
 
-The tests need neither AWS nor DynamoDB. Authentication is overridden only within
-tests, and seed tests use a fake HTTP client. There is no reason to use moto until
-AWS-dependent code exists. Health checks process readiness only, not database or
+The tests need neither AWS nor DynamoDB. HTTP scaffold tests mock client creation
+and override authentication only within tests; seed tests use a fake HTTP client.
+Health checks process readiness only, not database or
 Cognito connectivity.
 
 ## Environment and integration points
@@ -125,8 +130,8 @@ Keep real `.env` files and tokens out of Git.
 | Setting | Used by | Purpose |
 | --- | --- | --- |
 | `CORS_ORIGINS` | Backend | JSON array of allowed frontend origins; default empty |
-| `SEMESTER_TIMEZONE` | Backend integration | Approved default `America/New_York`; persistence must use it for semester boundaries |
 | `AWS_REGION` | Backend integration | Supply `us-east-1`; no region is hardcoded in application code |
+| `AWS_DEFAULT_REGION` | Boto3 | Supply `us-east-1` for the current student-written client initialization |
 | `DYNAMODB_ENDPOINT_URL` | Backend integration | Local endpoint; leave unset for AWS after adding the client |
 | `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID` | Backend integration | Values Yifei supplies when implementing authentication |
 | `VITE_USE_MOCK_API` | Frontend | `true`/unset for demo, `false` for the HTTP adapter |
@@ -151,8 +156,10 @@ Yifei's implementation points:
 2. `backend/api.py`: replace `TODO(yifei)` stubs with calls to your persistence
    layer. Choose DynamoDB keys, GSIs, access patterns, transactions, and cursor
    encoding yourself. Add active-member listing, attendance listing, and recording
-   selected active members. Preserve original attendance timestamps/counts on
-   retries and enforce point-award uniqueness separately.
+   selected active members. Preserve original attendance timestamps on retries,
+   and count each distinct member/event attendance as exactly one point. HTTP
+   models now match the demo contract: event information with capacity, caller
+   attendance history, and all-time rankings. Business persistence remains stubbed.
 3. `backend/settings.py`: add table configuration after choosing the data model.
 4. `frontend/src/auth.ts`: connect sign-in, sign-out, session, and token refresh
    behind the single `AuthProvider` interface. The HTTP adapter already sends the
@@ -191,9 +198,9 @@ $env:SEED_MEMBER_3_TOKEN = Read-Host 'Third test member access token' -MaskInput
 `-MaskInput` requires PowerShell 7.1+. Tokens are never printed or written by the
 script. The seed creates fictional chapter records linked to those test accounts;
 it does not create Cognito accounts. Member tokens verify the identity mapping.
-The officer token records the first two members' attendance and awards their
-points separately. The third member receives an independent award without an
-event attendance record.
+The officer token records the first two members' attendance, which must give each
+one point. Member tokens then verify their totals increased by one and the third
+member's total is unchanged. No manual points requests are made.
 
 The script stops on failures and does not retry non-idempotent writes. Earlier
 writes may remain after an error. Use a fresh test environment or inspect existing
@@ -221,7 +228,9 @@ inputs. No role/policy is generated here and no long-lived AWS keys are used.
 
 Fork and Dependabot PRs run tests/local validation but skip the AWS-authenticated
 plan. Same-repository plans fail with an actionable message if the role variable
-is missing. There is no apply, deployment, or build/push-to-ECR workflow.
+is missing. This PR workflow does not apply Terraform or deploy the app. The
+separate teammate-owned `.github/workflows/main.yml` builds/pushes to ECR; Maoz
+must verify that it selects `backend/Dockerfile` when building from the root.
 
 Once your Terraform exists, these local PowerShell commands match CI:
 
@@ -256,7 +265,7 @@ scripts/                API-only seed and fake-client tests
 .github/workflows/      Pull-request checks and teammate-owned ECR workflow
 docs/                   API, architecture, and AI usage disclosure
 notes/                  Existing learning notes
-terraform/              Student-owned; not created by this scaffold
+terraform/              Student-authored AWS definitions
 docker-compose.yml      Backend and disposable DynamoDB Local
 ```
 
@@ -276,3 +285,23 @@ Real Cognito, DynamoDB, capacity/waitlisting, and AWS end-to-end verification re
 student-owned implementation work. Docker image runtime verification also requires
 a running Docker Desktop Linux engine. No cloud resources or existing database
 records were changed by the legacy cleanup and officer attendance work.
+
+## RFC demo scope and AWS stack
+
+The app keeps Events, Point history, Leaderboard, and officer-only event creation,
+attendance, and add/inactivate member controls. The Overview dashboard, event
+attendance statistics/badges, semester rankings, manual point awards, and detailed
+officer member lookup have been removed.
+
+The full RFC demo still requires Cognito login, an event with capacity 2, three
+member joins with FIFO waitlisting, leaving with promotion and email, persisted
+DynamoDB records, and a CloudWatch dashboard. Registration, capacity enforcement,
+promotion/email, real authentication, and cloud deployment are unfinished; the
+browser demo alone does not satisfy those steps.
+
+The planned stack remains ECS/Fargate, ECR, API Gateway, CloudFront, Cognito,
+CloudWatch, SNS, S3, DynamoDB, and Lambda. Docker/Compose, the static Vite build,
+bearer-token HTTP adapter, auth boundaries, Terraform, and teammate-owned workflows
+remain available. See [architecture.md](docs/architecture.md) for each service's
+role and integration status. The existing one-backend-service topology is unchanged;
+per-event tasks require a separate confirmed architecture decision.

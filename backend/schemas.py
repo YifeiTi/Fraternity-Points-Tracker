@@ -1,9 +1,8 @@
 from typing import Annotated, Generic, Literal, TypeVar
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")]
 ShortText = Annotated[str, Field(min_length=1, max_length=200)]
-PositiveAmount = Annotated[int, Field(strict=True, gt=0)]
 
 
 class ContractModel(BaseModel):
@@ -26,6 +25,7 @@ class HealthResponse(ContractModel):
 class EventDetails(ContractModel):
     name: ShortText
     starts_at: AwareDatetime
+    capacity: int = Field(strict=True, gt=0)
 
 
 class EventCreate(EventDetails):
@@ -34,8 +34,6 @@ class EventCreate(EventDetails):
 
 class EventResponse(EventDetails):
     event_id: Identifier
-    attendance_count: int = Field(ge=0)
-    checked_in: bool
 
 
 class AttendanceCreate(ContractModel):
@@ -48,22 +46,8 @@ class AttendanceResponse(ContractModel):
     recorded_at: AwareDatetime
 
 
-class AwardCreate(ContractModel):
-    amount: PositiveAmount
-    reason: ShortText
-    event_id: Identifier | None = None
-
-    @model_validator(mode="after")
-    def event_awards_are_one_point(self):
-        if self.event_id is not None and self.amount != 1:
-            raise ValueError("Event-linked awards must have amount 1")
-        return self
-
-
-class AwardResponse(AwardCreate):
-    award_id: Identifier
-    member_id: Identifier
-    awarded_at: AwareDatetime
+class AttendanceHistory(AttendanceResponse):
+    event_name: ShortText
 
 
 class MemberCreate(ContractModel):
@@ -110,17 +94,3 @@ class Page(ContractModel, Generic[T]):
 class PageQuery(ContractModel):
     limit: int = Field(default=20, ge=1, le=100)
     cursor: str | None = Field(default=None, min_length=1, max_length=2048)
-
-
-class LeaderboardQuery(PageQuery):
-    scope: Literal["all_time", "semester"] = "all_time"
-    term: Literal["winter", "spring"] | None = None
-    year: int | None = Field(default=None, ge=1900, le=9999)
-
-    @model_validator(mode="after")
-    def semester_selection(self):
-        if self.scope == "semester" and (self.term is None or self.year is None):
-            raise ValueError("Semester scope requires term and year")
-        if self.scope == "all_time" and (self.term is not None or self.year is not None):
-            raise ValueError("Term and year apply only to semester scope")
-        return self

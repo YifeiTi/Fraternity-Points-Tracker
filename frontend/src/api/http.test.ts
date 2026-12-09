@@ -13,6 +13,7 @@ it('submits selected attendee IDs using the officer bearer token', async () => {
     method: 'POST', body: JSON.stringify({ member_ids: ['member-jordan', 'member-casey'] }),
     headers: { Authorization: 'Bearer test-only', 'Content-Type': 'application/json' },
   }));
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it('paginates the officer roster and attendance without sending account references', async () => {
@@ -27,15 +28,23 @@ it('paginates the officer roster and attendance without sending account referenc
   ]);
 });
 
-it('sends bearer credentials and the approved award payload', async () => {
-  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ amount: 1 }), { status: 201 }));
+it('reads attendance points and history without a manual points write method', async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ items: [], next_cursor: null })));
   vi.stubGlobal('fetch', fetch);
-  await createHttpApi('http://localhost:8000/', auth).awardPoints('member-test', { amount: 1, reason: 'Service', event_id: 'event-test' });
-  expect(fetch).toHaveBeenCalledWith('http://localhost:8000/members/member-test/points', expect.objectContaining({ method: 'POST', headers: { Authorization: 'Bearer test-only', 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: 1, reason: 'Service', event_id: 'event-test' }) }));
+  const api = createHttpApi('http://localhost:8000/', auth);
+  await api.points();
+  await api.history();
+  await api.leaderboard({ limit: 100 });
+  expect(fetch.mock.calls.map(call => [call[0], call[1].method])).toEqual([
+    ['http://localhost:8000/members/me/points', 'GET'],
+    ['http://localhost:8000/members/me/history', 'GET'],
+    ['http://localhost:8000/leaderboard?limit=100', 'GET'],
+  ]);
+  expect(api).not.toHaveProperty('awardPoints');
 });
 it('preserves opaque cursors and surfaces structured API errors', async () => {
   const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: 'INVALID_REQUEST', message: 'Invalid cursor' } }), { status: 400 }));
   vi.stubGlobal('fetch', fetch);
-  await expect(createHttpApi('http://localhost:8000', auth).history(undefined, { cursor: 'a+b/c=' })).rejects.toMatchObject({ status: 400, code: 'INVALID_REQUEST', message: 'Invalid cursor' });
+  await expect(createHttpApi('http://localhost:8000', auth).history({ cursor: 'a+b/c=' })).rejects.toMatchObject({ status: 400, code: 'INVALID_REQUEST', message: 'Invalid cursor' });
   expect(fetch.mock.calls[0][0]).toContain('cursor=a%2Bb%2Fc%3D');
 });

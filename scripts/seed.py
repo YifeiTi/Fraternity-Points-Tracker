@@ -70,11 +70,10 @@ def dry_run():
     for index, item in enumerate(fixtures(), 1):
         print(f"POST /members: {item['display_name']} (identity from {item['identity_env']})")
         print(f"GET /members/me/points: verify member {index} using {item['token_env']}")
-    print("POST /events: Demo service project")
-    print("POST /events: Demo chapter meeting")
-    print("POST /events/{service_event_id}/attendance: officer records the first 2 members")
-    print("POST /members/{member_id}/points: one event point for each attending member")
-    print("POST /members/{third_member_id}/points: 2 independent service points, no event")
+    print("POST /events: Demo service project (capacity 2)")
+    print("POST /events: Demo chapter meeting (capacity 2)")
+    print("POST /events/{service_event_id}/attendance: officer records the first 2 members; one point each")
+    print("GET /members/me/points: verify one attendance point for each attendee and none for the third member")
 
 
 def apply_seed(client: Client, environ=os.environ):
@@ -89,6 +88,7 @@ def apply_seed(client: Client, environ=os.environ):
     client.request("GET", "/health")
     client.request("GET", "/events", officer)  # Fail before writes while the backend is stubbed.
     members = []
+    starting_points = {}
     for item in fixtures():
         created = client.request("POST", "/members", officer, {"display_name": item["display_name"], "identity_reference": environ[item["identity_env"]]})
         member_id = created["member_id"]
@@ -96,21 +96,24 @@ def apply_seed(client: Client, environ=os.environ):
         points = client.request("GET", "/members/me/points", token)
         if points["member_id"] != member_id:
             raise SeedError("A supplied member token maps to a different member; stopping before attendance")
+        starting_points[member_id] = points["total_points"]
         members.append((member_id, token))
         print(f"Created fictional member {item['display_name']}")
     starts_at = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
-    service = client.request("POST", "/events", officer, {"name": "Demo service project", "starts_at": starts_at})
-    client.request("POST", "/events", officer, {"name": "Demo chapter meeting", "starts_at": starts_at})
+    service = client.request("POST", "/events", officer, {"name": "Demo service project", "starts_at": starts_at, "capacity": 2})
+    client.request("POST", "/events", officer, {"name": "Demo chapter meeting", "starts_at": starts_at, "capacity": 2})
     event_id = service["event_id"]
     event_path = "/events/" + quote(event_id, safe="")
     attendee_ids = [member_id for member_id, _ in members[:2]]
     recorded = client.request("POST", event_path + "/attendance", officer, {"member_ids": attendee_ids})
     if len(recorded) != len(attendee_ids) or {row["member_id"] for row in recorded} != set(attendee_ids) or any(row["event_id"] != event_id for row in recorded):
         raise SeedError("Unexpected attendance response; inspect the backend before continuing")
-    for member_id, _ in members[:2]:
-        client.request("POST", "/members/" + quote(member_id, safe="") + "/points", officer, {"amount": 1, "reason": "Demo service attendance award", "event_id": event_id})
-    client.request("POST", "/members/" + quote(members[2][0], safe="") + "/points", officer, {"amount": 2, "reason": "Demo independent service", "event_id": None})
-    print("Seed complete: 3 members, 2 events, 2 attendance records, and 3 awards.")
+    for member_id, token in members:
+        points = client.request("GET", "/members/me/points", token)
+        expected = starting_points[member_id] + (1 if member_id in attendee_ids else 0)
+        if points["member_id"] != member_id or points["total_points"] != expected:
+            raise SeedError("Attendance did not produce the expected member points; inspect the backend before continuing")
+    print("Seed complete: 3 members, 2 events, and 2 attendance records worth one point each.")
 
 
 def main(argv=None) -> int:

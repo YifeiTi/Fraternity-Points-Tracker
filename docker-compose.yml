@@ -7,8 +7,8 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
-      SEMESTER_TIMEZONE: America/New_York
       AWS_REGION: ${LOCAL_AWS_REGION:-us-east-1}
+      AWS_DEFAULT_REGION: ${LOCAL_AWS_REGION:-us-east-1}
       DYNAMODB_ENDPOINT_URL: http://dynamodb-local:8000
       # LOCAL ONLY: dummy values; never use real AWS keys in this Compose stack.
       # These deliberately do not inherit the host's AWS credentials.
