@@ -65,10 +65,16 @@ resource "aws_dynamodb_table" "attendance" {
     type = "S"
   }
 
+  attribute {
+    name = "recorded_at"
+    type = "S"
+  }
+
   global_secondary_index {
     name            = "member-first"
     hash_key        = "member_id"
-    range_key       = "event_id"
+    range_key       = "recorded_at"
     projection_type = "ALL"
   }
 }
+

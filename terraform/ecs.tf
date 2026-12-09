@@ -80,6 +80,38 @@ resource "aws_iam_role_policy" "ecs_members" {
   policy = local.member_lookup_iam_policy
 }
 
+resource "aws_iam_role_policy" "ecs_data_access" {
+  name = "data-access"
+  role = aws_iam_role.ecs_task.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        #no need for querying in these two
+        Action   = ["dynamodb:GetItem", "dynamodb:Scan", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+        Resource = [aws_dynamodb_table.members.arn, aws_dynamodb_table.events.arn]
+      },
+
+      {
+        Effect = "Allow"
+        Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"]
+        #Need to include the indexes too, reads as arn/index/whatever-names
+        Resource = [
+          aws_dynamodb_table.attendance.arn,
+          "${aws_dynamodb_table.attendance.arn}/index/*",
+        ],
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query"]
+        Resource = [aws_dynamodb_table.registration.arn, "${aws_dynamodb_table.registration.arn}/index/*"]
+      }
+    ]
+    }
+  )
+}
+
 resource "aws_cloudwatch_log_group" "ecs" {
   name              = "/ecs/${var.project}/backend"
   retention_in_days = 14
@@ -126,7 +158,13 @@ resource "aws_ecs_task_definition" "backend" {
       { name = "COGNITO_APP_CLIENT_ID", value = aws_cognito_user_pool_client.browser.id },
       { name = "MEMBERS_TABLE_NAME", value = aws_dynamodb_table.members.name },
       { name = "CORS_ORIGINS", value = jsonencode(var.frontend_origins) },
+      #Not needed right now because we don't have enough time for semester leaderboards, keeping for future tho
       { name = "SEMESTER_TIMEZONE", value = "America/New_York" },
+
+      #Yifei changes: added the values for my table names to env
+      { name = "EVENTS_TABLE_NAME", value = aws_dynamodb_table.events.name },
+      { name = "ATTENDANCE_TABLE_NAME", value = aws_dynamodb_table.attendance.name },
+      { name = "REGISTRATIONS_TABLE_NAME", value = aws_dynamodb_table.registration.name },
     ]
     healthCheck = {
       command = [
@@ -187,6 +225,8 @@ resource "aws_ecs_service" "backend" {
     aws_vpc_security_group_ingress_rule.tasks_from_alb,
     aws_vpc_security_group_egress_rule.alb_to_tasks,
     aws_vpc_security_group_egress_rule.tasks_https,
+
+    aws_iam_role_policy.ecs_data_access,
   ]
 }
 
