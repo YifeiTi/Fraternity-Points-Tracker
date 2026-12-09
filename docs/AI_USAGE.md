@@ -5,3 +5,4 @@ Parts relating to dynamo such as the table names and fields were made by Yifei.
 AI also fixed merging and conflicting issues between commits by different members
 Codex reviewed the registration routes for DynamoDB errors, waitlist concurrency, and test coverage.
 Codex fixed registration attribute aliases and join/leave timing races and added mocked regression tests.
+Codex reviewed PR #1 for backend merge conflicts, API contract differences, infrastructure settings, and estimated AWS costs.
