@@ -106,6 +106,21 @@ resource "aws_iam_role_policy" "ecs_data_access" {
         Effect   = "Allow"
         Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query"]
         Resource = [aws_dynamodb_table.registration.arn, "${aws_dynamodb_table.registration.arn}/index/*"]
+      },
+
+      #give ecr the ability to control subscriptions
+      {
+        Effect = "Allow"
+        Action = ["sns:Subscribe"]
+        Resource = [
+          aws_sns_topic.event_updates.arn,
+          aws_sns_topic.promotion_notification.arn,
+        ]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["sns:Publish"]
+        Resource = [aws_sns_topic.promotion_notification.arn]
       }
     ]
     }
@@ -165,6 +180,8 @@ resource "aws_ecs_task_definition" "backend" {
       { name = "EVENTS_TABLE_NAME", value = aws_dynamodb_table.events.name },
       { name = "ATTENDANCE_TABLE_NAME", value = aws_dynamodb_table.attendance.name },
       { name = "REGISTRATIONS_TABLE_NAME", value = aws_dynamodb_table.registration.name },
+      { name = "EVENT_UPDATES_TOPIC_ARN", value = aws_sns_topic.event_updates.arn },
+      { name = "PROMOTIONS_TOPIC_ARN", value = aws_sns_topic.promotion_notification.arn },
     ]
     healthCheck = {
       command = [

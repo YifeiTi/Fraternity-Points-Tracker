@@ -9,7 +9,7 @@ terraform {
   }
 
   backend "s3" {
-    bucket = "itcc-tfstate-may112"
+    bucket = "itcc-tfstate-yit59"
     key    = "final/terraform.tfstate"
     region = "us-east-1"
 

@@ -14,6 +14,11 @@ resource "aws_dynamodb_table" "events" {
   billing_mode = "PAY_PER_REQUEST"
   hash_key     = "event_id"
 
+  #streaming allows me to create events without waiting for SNS to send a publish
+  #basially just logs every change made to the table for 24 hours. the NEW_IMAGE just means that every entry includes the item entirely
+  stream_enabled   = true
+  stream_view_type = "NEW_IMAGE"
+
   attribute {
     name = "event_id"
     type = "S"
