@@ -46,7 +46,7 @@ Business handlers contain database code. Live AWS verification is still required
 | GET | `/members/me/points` | Member | Caller's all-time `{member_id, total_points}` |
 | GET | `/members/me/history` | Member | Page of caller's event attendance history; each row represents one point |
 | GET | `/leaderboard` | Member | Page of all-time attendance-point rankings |
-| POST | `/members` | Officer | Link an existing account using `{identity_reference, display_name}`; returns Member with 201 |
+| POST | `/members` | Officer | Link an existing account using `{identity_reference, display_name, email}`; returns Member with 201 |
 | POST | `/members/{member_id}/inactivate` | Officer | Return `{member_id, active: false}`; preserve attendance and earned points |
 
 Manual point-giving and officer lookup of another member's detailed point/history
@@ -58,7 +58,8 @@ the member's history.
 The join, leave, and registration-status handlers require an active member and
 use `principal.member_id`; these routes take no member ID in a request body.
 Joining and leaving update registration state without awarding points.
-The notification hook remains TODO(yifei) and does not yet send email.
+The promotion hook now publishes to SNS from the request handler. Delivery,
+failure recovery, and the planned stream/Lambda notification path remain unverified.
 
 ## Payloads and validation
 
@@ -66,7 +67,7 @@ The notification hook remains TODO(yifei) and does not yet send email.
   whole number; accepting it does not implement registration or capacity enforcement.
 - **Roster member:** `{member_id, display_name, active}`; active members only, without
   account identity references. Sort by display name, then member ID.
-- **Member:** `{member_id, identity_reference, display_name, active}`. Member creation
+- **Member:** `{member_id, identity_reference, display_name, email, active}`. Member creation
   links an existing Cognito account; it does not create that account.
 - **Attendance:** `{event_id, member_id, recorded_at}`.
 - **Attendance history:** `{event_id, event_name, member_id, recorded_at}`, sorted by

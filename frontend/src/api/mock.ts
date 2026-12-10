@@ -1,5 +1,5 @@
 /** Browser-memory demo behavior only. This is not a DynamoDB schema or backend. */
-import type { Attendance, ChapterEvent, Member, Page, PageQuery, Session, TrackerApi } from '../types';
+import type { Attendance, ChapterEvent, Member, Page, PageQuery, Registration, Session, TrackerApi } from '../types';
 import { ApiError } from './http';
 
 const fail = (status: number, code: string, message: string): never => { throw new ApiError(status, code, message); };
@@ -7,11 +7,11 @@ const text = (value: string) => typeof value === 'string' && value.trim().length
 
 export function createMockApi(getSession: () => Session | null, now = () => new Date()): TrackerApi {
   const members: Member[] = [
-    { member_id: 'officer-alex', display_name: 'Alex Rivera', identity_reference: 'demo-alex', active: true },
-    { member_id: 'member-jordan', display_name: 'Jordan Lee', identity_reference: 'demo-jordan', active: true },
-    { member_id: 'member-casey', display_name: 'Casey Morgan', identity_reference: 'demo-casey', active: true },
-    { member_id: 'member-taylor', display_name: 'Taylor Brooks', identity_reference: 'demo-taylor', active: true },
-    { member_id: 'member-sam', display_name: 'Sam Chen', identity_reference: 'demo-sam', active: false },
+    { member_id: 'officer-alex', display_name: 'Alex Rivera', identity_reference: 'demo-alex', email: 'alex@example.invalid', active: true },
+    { member_id: 'member-jordan', display_name: 'Jordan Lee', identity_reference: 'demo-jordan', email: 'jordan@example.invalid', active: true },
+    { member_id: 'member-casey', display_name: 'Casey Morgan', identity_reference: 'demo-casey', email: 'casey@example.invalid', active: true },
+    { member_id: 'member-taylor', display_name: 'Taylor Brooks', identity_reference: 'demo-taylor', email: 'taylor@example.invalid', active: true },
+    { member_id: 'member-sam', display_name: 'Sam Chen', identity_reference: 'demo-sam', email: 'sam@example.invalid', active: false },
   ];
   const events: ChapterEvent[] = [
     { event_id: 'event-service', name: 'Community service morning', starts_at: new Date(now().getTime() + 2 * 86400000).toISOString(), capacity: 2 },
@@ -19,6 +19,8 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
     { event_id: 'event-study', name: 'Study night', starts_at: new Date(now().getTime() + 6 * 86400000).toISOString(), capacity: 10 },
   ];
   const attendance: Attendance[] = [];
+  // Demo only: array insertion order stands in for the backend's waitlist ordering.
+  const registrations: Registration[] = [];
   let sequence = 100;
   const id = (prefix: string) => `${prefix}-${++sequence}`;
   const member = (memberId: string) => members.find(item => item.member_id === memberId) ?? fail(404, 'MEMBER_NOT_FOUND', 'Member not found');
@@ -28,6 +30,12 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
     if (!member(session.member_id).active) fail(403, 'FORBIDDEN', 'This membership is inactive');
     if (officer && session.role !== 'officer') fail(403, 'FORBIDDEN', 'An officer role is required');
     return session;
+  }
+  function registration(eventId: string, memberId: string): Registration {
+    const row = registrations.find(item => item.event_id === eventId && item.member_id === memberId);
+    const position = row?.status === 'waitlist'
+      ? registrations.filter(item => item.event_id === eventId && item.status === 'waitlist').indexOf(row) + 1 : null;
+    return { event_id: eventId, member_id: memberId, status: row?.status ?? null, position };
   }
   function page<T>(items: T[], query: PageQuery = {}, filter: string): Page<T> {
     const limit = query.limit ?? 20;
@@ -55,6 +63,27 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
       const created: ChapterEvent = { name: body.name.trim(), starts_at: body.starts_at, capacity: body.capacity, event_id: id('event') };
       events.push(created);
       return { ...created };
+    },
+    async registration(eventId) {
+      const { member_id } = caller(); event(eventId);
+      return registration(eventId, member_id);
+    },
+    async joinEvent(eventId) {
+      const { member_id } = caller(), selected = event(eventId);
+      if (registrations.some(row => row.event_id === eventId && row.member_id === member_id)) fail(409, 'ALREADY_JOINED', 'Already registered or waitlisted');
+      const count = registrations.filter(row => row.event_id === eventId && row.status === 'registered').length;
+      registrations.push({ event_id: eventId, member_id, status: count < selected.capacity ? 'registered' : 'waitlist' });
+      return registration(eventId, member_id);
+    },
+    async leaveEvent(eventId) {
+      const { member_id } = caller(); event(eventId);
+      const index = registrations.findIndex(row => row.event_id === eventId && row.member_id === member_id);
+      if (index < 0) fail(404, 'NOT_JOINED', "You haven't joined this event");
+      const [removed] = registrations.splice(index, 1);
+      const promoted = removed.status === 'registered'
+        ? registrations.find(row => row.event_id === eventId && row.status === 'waitlist') : undefined;
+      if (promoted) promoted.status = 'registered';
+      return { event_id: eventId, member_id, promoted_member_id: promoted?.member_id ?? null };
     },
     async listActiveMembers(query) {
       caller(true);
@@ -102,8 +131,9 @@ export function createMockApi(getSession: () => Session | null, now = () => new 
     async addMember(body) {
       caller(true);
       if (!text(body.display_name) || !text(body.identity_reference)) fail(400, 'INVALID_REQUEST', 'Name and identity reference are required');
+      if (typeof body.email !== 'string' || !body.email.trim()) fail(400, 'INVALID_REQUEST', 'Email is required');
       if (members.some(row => row.identity_reference === body.identity_reference.trim())) fail(409, 'MEMBER_EXISTS', 'This identity is already linked');
-      const created = { display_name: body.display_name.trim(), identity_reference: body.identity_reference.trim(), member_id: id('member'), active: true };
+      const created = { display_name: body.display_name.trim(), identity_reference: body.identity_reference.trim(), email: body.email.trim(), member_id: id('member'), active: true };
       members.push(created);
       return { ...created };
     },

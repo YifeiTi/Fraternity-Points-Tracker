@@ -54,6 +54,7 @@ class AttendanceHistory(AttendanceResponse):
 class MemberCreate(ContractModel):
     identity_reference: ShortText
     display_name: ShortText
+    email: str
 
 
 class MemberResponse(MemberCreate):

@@ -14,12 +14,12 @@ Deployment status has not been verified in this review.
 | API Gateway | Provide the public HTTPS API entry point, JWT authorization, throttling, and access logs. | `terraform/api_gateway.tf` defines explicit method/path routes through a VPC Link, including join, leave, and registration status. Obsolete award/member-lookup routes are removed. `/health` is public; business routes require JWT authorization. |
 | Internal Application Load Balancer | Connect the VPC Link to healthy ECS tasks. | `terraform/alb.tf` defines an internal ALB, listener, IP target group, security rules, and VPC Link. The ALB checks `/health` and receives traffic from the VPC Link security group. |
 | CloudFront | Serve the frontend over HTTPS from a private S3 origin. | `terraform/frontend.tf` defines the distribution, Origin Access Control, default certificate, HTTPS redirects, `index.html` root object, and managed caching policy. Deployment and browser access remain unverified. |
-| Cognito | Authenticate accounts and issue access tokens. | `terraform/security.tf` defines the pool, public app client, hosted UI domain, and `Member`/`Officer` groups. Backend token verification and database member lookup are implemented. Frontend sign-in, callback, refresh, sign-out, and verified profile integration remain unfinished. |
-| CloudWatch | Collect API/backend logs and expose API/ECS metrics. | `terraform/metrics.tf` and `ecs.tf` define log groups, a dashboard, and an API Gateway 5xx alarm. The alarm has no notification action. Unhealthy-target/ECS and Lambda-failure alarms are not implemented. |
-| SNS | Deliver chapter-wide event announcements. | `terraform/notifications.tf` defines a standard announcement topic and one test email subscription. Subscription confirmation is unverified. No application or Lambda publisher is connected yet. |
-| S3 | Store the built frontend files as CloudFront's origin. | `terraform/frontend.tf` defines the bucket and a read-only bucket policy restricted to the CloudFront distribution. New-bucket public-access defaults are retained; OAC signs origin requests. Uploading `frontend/dist` is a separate deployment step. |
+| Cognito | Authenticate accounts and issue access tokens. | `terraform/security.tf` defines the pool, public app client, hosted UI domain, and `Member`/`Officer` groups. Backend verification and member lookup are implemented. Amplify connects frontend sign-in, callback/session restoration, token retrieval/refresh, and sign-out. Deployment, public configuration values, and live login verification remain required. |
+| CloudWatch | Collect API/backend logs and expose API/ECS metrics. | `terraform/metrics.tf` and `ecs.tf` define log groups, a dashboard, and an API Gateway 5xx alarm. `cloudwatch.tf` adds unhealthy ALB target and announcement Lambda error alarms. These alarms have no notification actions. |
+| SNS | Deliver announcements and member-specific promotion emails. | `terraform/notifications.tf` defines announcement and promotions topics, with per-member email subscriptions and promotion filter policies. The backend subscribes new members and publishes promotions; the announcement Lambda publishes new events. Subscription confirmation and delivery remain unverified. |
+| S3 | Store the built frontend files as CloudFront's origin. | `terraform/frontend.tf` defines the bucket, all four public access block settings, and a read-only bucket policy restricted to the CloudFront distribution. OAC signs origin requests. Uploading `frontend/dist` is a separate deployment step. |
 | DynamoDB | Store members, events, registrations, and attendance. | `terraform/dynamodb.tf` defines four pay-per-request tables and their indexes. Backend business handlers use the configured table names. IAM covers their current read/write/query operations; live database integration remains unverified. |
-| Lambda | Process database changes and send notifications asynchronously. | The target design uses DynamoDB Streams to trigger notification processing. Streams, functions, event-source mappings, Lambda IAM, retry handling, and duplicate-notification handling are not implemented. |
+| Lambda | Send new-event announcements asynchronously. | The Events table emits `NEW_IMAGE` stream records. `terraform/lambda.tf` packages `lambda/announce_event.py` and defines its function, logs, and INSERT-filtered event-source mapping with batch size 1 and three retries. Duplicate prevention and a failure destination are not implemented. |
 
 ## Request and hosting paths
 
@@ -76,24 +76,44 @@ queries the earliest indexed waiter and removes `waitlisted_at` when promoting.
 the seat before a separate promotion transaction runs, allowing a new join to
 claim it first. The eventually consistent waitlist index can also temporarily
 omit a recent waiter. These are known limitations of the restored implementation;
-capacity checks alone do not guarantee reliable FIFO promotion.
-`send_promotion_email` currently prints a placeholder message and sends no email.
+rare simultaneous requests can make waitlist order imperfect. Database conditions
+still prevent overbooking and duplicate attendance points, but capacity checks
+alone do not guarantee reliable FIFO promotion. The frontend mock uses browser
+insertion order for demonstration and does not reproduce these distributed races.
 
-## Target notification flow
+## Notification flow and failure handling
 
-The planned announcement path is:
+The implemented announcement path is:
 
 `New event -> Events stream -> Lambda -> SNS announcement topic -> confirmed email subscriptions`
 
-The planned promotion path is:
+Only INSERT records trigger the function; changes to an event's registered count
+do not announce it again. The Lambda uses `EVENT_UPDATES_TOPIC_ARN` and limits
+the SNS subject to 99 characters.
 
-`Registration changes from waitlist to registered -> Registrations stream -> Lambda -> promoted member's email`
+The implemented promotion path is:
 
-These stream/Lambda paths are not implemented. Promotion delivery still needs an
-agreed mechanism, such as recipient-filtered SNS subscriptions or SES, and a way
-to resolve the recipient's email. The `member_emails` input is declared but is not
-currently used. Event announcements and individual promotion messages have
-different recipient requirements.
+`Leave request -> database promotion -> backend SNS promotions topic -> filtered subscription -> promoted member's email`
+
+The backend publishes a string `member_id` message attribute. Each promotion
+subscription has a filter policy for that member's ID, so other members do not
+receive that promotion email. The `member_emails` Terraform map creates both
+announcement and filtered promotion subscriptions; member creation also attempts
+to subscribe the supplied email to both topics. No Registrations stream or
+promotion Lambda is implemented.
+
+**Known email limitations:** failed SNS subscription calls are logged after the
+member is saved and have no application retry or reconciliation. Promotion
+publishes also have no application retry. A publish failure propagates to the
+API error handler, which logs the exception type and returns 500, even though
+the registration changes have already committed. Retrying Leave can then return
+404. Logs record API failures, not proof of email delivery.
+
+Announcement failures have a different retry boundary: Lambda retries failed
+stream records up to three times. Batch size 1 avoids replaying unrelated records
+from a larger failed batch, but delivery can still repeat. After retry exhaustion
+there is no failure destination or application recovery process. This is separate
+from any transient retries performed internally by the AWS SDK or SNS.
 
 SNS email subscriptions must be confirmed before receiving messages. Lambda
 stream processing can retry records, so the notification implementation must
@@ -114,13 +134,16 @@ The intended complete demo is:
 7. Show persisted DynamoDB items and the CloudWatch dashboard.
 
 The React/Vite frontend currently has Events, Point history, Leaderboard, and
-officer tools for event creation, attendance, and member management. Mock mode
-previews those features with browser-memory data. Neither the frontend mock nor
-the HTTP adapter currently exposes join/leave/registration controls. Real Cognito
-login and verified member-profile integration remain unfinished.
+officer tools for event creation, attendance, and member management. Both the HTTP
+adapter and browser-memory mock expose registration status, Join, and Leave.
+The Events page displays registered status or waitlist position and reloads status
+after join/leave attempts. A leave response with `promoted_member_id` also refreshes
+that event's data. Manual Refresh reloads registration status for visible events.
+Mock mode performs no email delivery. Real login uses Amplify; the header uses
+the token email or subject because there is no current-member profile endpoint.
 
-The full demo still requires frontend integration, notification implementation,
-reliable FIFO promotion, deployment, and live verification. Mock behavior and
+The full demo still requires configuration, reliable FIFO promotion, notification
+failure recovery, deployment, and live verification. Mock behavior and
 passing local checks do not establish that those integrations are complete.
 
 ## Development, build, and deployment artifacts
@@ -142,14 +165,14 @@ passing local checks do not establish that those integrations are complete.
   on host port 8001. It supplies dummy local credentials and region/endpoint
   settings, but creates no tables. Backend clients already read region, endpoint,
   and table names through `Settings`; local table setup and authentication inputs
-  are still required.
+  are still required. All four table-name settings default to `None`, so startup
+  requires explicit `MEMBERS_TABLE_NAME`, `EVENTS_TABLE_NAME`,
+  `ATTENDANCE_TABLE_NAME`, and `REGISTRATIONS_TABLE_NAME` environment values.
 - The backend image and ECS container run as UID/GID 10001. Dockerfile, ECS, and
   ALB health checks use `/health`.
 
-The latest local review recorded passing Terraform formatting/validation and
-four mocked Terraform tests. The frontend's 16 tests and production build passed
-in an earlier check. The last backend/seed run had 68 passes and 12 failures:
-nine registration cases use tests written for the later version-based
-implementation, and three auth/configuration expectations remain unresolved.
-No live AWS deployment or end-to-end hosting/notification test was performed in
-these reviews.
+See `docs/AI_USAGE.md` for the latest local check results. Before these changes,
+the backend had 59 passing tests and 16 failures involving registration assumptions,
+missing email fixtures, SDK client mocks, and obsolete 501 expectations. The
+requested frontend and infrastructure changes do not rewrite those backend tests.
+No live AWS deployment or end-to-end hosting/notification test was performed.

@@ -9,6 +9,41 @@ const officer = () => login('officer-alex', true);
 beforeEach(() => { login('member-jordan'); api = createMockApi(() => session, () => new Date('2026-12-04T17:00:00Z')); });
 
 describe('RFC demo behavior', () => {
+  it('shows join status, capacity, FIFO positions, and promotion without awarding points', async () => {
+    expect(await api.registration('event-service')).toMatchObject({ status: null, position: null });
+    expect(await api.joinEvent('event-service')).toMatchObject({ status: 'registered' });
+    await expect(api.joinEvent('event-service')).rejects.toMatchObject({ status: 409 });
+    login('member-casey');
+    expect(await api.joinEvent('event-service')).toMatchObject({ status: 'registered' });
+    login('member-taylor');
+    expect(await api.joinEvent('event-service')).toMatchObject({ status: 'waitlist', position: 1 });
+    officer();
+    expect(await api.joinEvent('event-service')).toMatchObject({ status: 'waitlist', position: 2 });
+    login('member-jordan');
+    expect(await api.leaveEvent('event-service')).toMatchObject({ promoted_member_id: 'member-taylor' });
+    expect(await api.registration('event-service')).toMatchObject({ status: null });
+    await expect(api.leaveEvent('event-service')).rejects.toMatchObject({ status: 404 });
+    login('member-taylor');
+    expect(await api.registration('event-service')).toMatchObject({ status: 'registered', position: null });
+    expect((await api.points()).total_points).toBe(0);
+    officer();
+    expect(await api.registration('event-service')).toMatchObject({ status: 'waitlist', position: 1 });
+    expect(await api.leaveEvent('event-service')).toMatchObject({ promoted_member_id: null });
+    expect(await api.registration('event-service')).toMatchObject({ status: null });
+  });
+
+  it('checks active membership and event existence for registration operations', async () => {
+    await expect(api.registration('missing')).rejects.toMatchObject({ status: 404 });
+    await expect(api.joinEvent('missing')).rejects.toMatchObject({ status: 404 });
+    await expect(api.leaveEvent('missing')).rejects.toMatchObject({ status: 404 });
+    login('member-sam');
+    await expect(api.joinEvent('event-service')).rejects.toMatchObject({ status: 403 });
+    session = null;
+    await expect(api.registration('event-service')).rejects.toMatchObject({ status: 401 });
+    await expect(api.joinEvent('event-service')).rejects.toMatchObject({ status: 401 });
+    await expect(api.leaveEvent('event-service')).rejects.toMatchObject({ status: 401 });
+  });
+
   it('gives selected attendees one point and a history entry immediately', async () => {
     officer();
     const records = await api.recordAttendance('event-service', ['member-jordan', 'member-casey']);
@@ -28,7 +63,7 @@ describe('RFC demo behavior', () => {
     await expect(api.listAttendance('event-service')).rejects.toMatchObject({ status: 403 });
     await expect(api.recordAttendance('event-service', ['member-casey'])).rejects.toMatchObject({ status: 403 });
     await expect(api.createEvent({ name: 'Meeting', starts_at: '2026-12-10T18:00:00Z', capacity: 2 })).rejects.toMatchObject({ status: 403 });
-    await expect(api.addMember({ display_name: 'New member', identity_reference: 'new-account' })).rejects.toMatchObject({ status: 403 });
+    await expect(api.addMember({ display_name: 'New member', identity_reference: 'new-account', email: 'new@example.invalid' })).rejects.toMatchObject({ status: 403 });
     await expect(api.inactivateMember('member-casey')).rejects.toMatchObject({ status: 403 });
   });
 
@@ -42,6 +77,7 @@ describe('RFC demo behavior', () => {
     expect(roster.every(row => row.active)).toBe(true);
     expect(roster.some(row => row.member_id === 'member-sam')).toBe(false);
     expect(roster[0]).not.toHaveProperty('identity_reference');
+    expect(roster[0]).not.toHaveProperty('email');
     await expect(api.listAttendance('event-service', { cursor: first.next_cursor! })).rejects.toMatchObject({ status: 400 });
   });
 
@@ -139,8 +175,9 @@ describe('RFC demo behavior', () => {
 
   it('lets an officer add a member while preventing duplicate account links', async () => {
     officer();
-    const created = await api.addMember({ display_name: 'New member', identity_reference: 'new-account' });
+    const created = await api.addMember({ display_name: 'New member', identity_reference: 'new-account', email: ' new@example.invalid ' });
+    expect(created.email).toBe('new@example.invalid');
     expect((await api.listActiveMembers()).items.some(row => row.member_id === created.member_id)).toBe(true);
-    await expect(api.addMember({ display_name: 'Again', identity_reference: 'new-account' })).rejects.toMatchObject({ status: 409 });
+    await expect(api.addMember({ display_name: 'Again', identity_reference: 'new-account', email: 'new@example.invalid' })).rejects.toMatchObject({ status: 409 });
   });
 });

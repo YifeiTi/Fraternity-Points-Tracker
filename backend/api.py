@@ -37,6 +37,9 @@ attendance_table = dynamodb.Table(database_settings.attendance_table_name)
 members_table = dynamodb.Table(database_settings.members_table_name)
 registrations_table = dynamodb.Table(database_settings.registrations_table_name)
 
+#sns stuff
+sns = boto3.client("sns", region_name = database_settings.aws_region)
+
 @router.get("/health", response_model=HealthResponse)
 def health():
     return HealthResponse()
@@ -191,15 +194,21 @@ def add_member(body: MemberCreate, principal: Officer):
         "active": True,
         "role": "member",
         "total_points": 0,
+        "email": body.email,
     }
     try:
         members_table.put_item(Item=item, ConditionExpression="attribute_not_exists(member_id)")
+        # Wrap the subscription in a try so member is saved at least
+        try:
+            subscribe_member(item["member_id"], body.email)
+        except ClientError as err:
+            print(f"SNS subscribe failed for {item['member_id']}: {err}")
     except ClientError as err:
         if err.response["Error"]["Code"] == "ConditionalCheckFailedException":
             raise HTTPException(409, "Member already exists")
         raise
     return MemberResponse(member_id=item["member_id"], identity_reference=item["identity_reference"],
-                          display_name=item["display_name"], active=True)
+                          display_name=item["display_name"], active=True, email=item["email"])
 
 
 
@@ -450,10 +459,6 @@ def promote_next(event_id):
         return member_id
     return None
 
-def send_promotion_email(member_id, event_id):
-    # placeholder until SES is set up
-    print(f"EMAIL: {member_id} was promoted off the waitlist for event {event_id}")
-
 def waitlist_position(event_id, waitlisted_at):
     # position = number of people who joined the waitlist before you, plus one
     resp = registrations_table.query(
@@ -463,3 +468,27 @@ def waitlist_position(event_id, waitlisted_at):
         Select="COUNT",
     )
     return resp["Count"] + 1
+
+#sns helper methods, subs 1 memeber to both subscriptions
+def subscribe_member(member_id, email):
+    sns.subscribe(
+        TopicArn=database_settings.event_updates_topic_arn,
+        Protocol="email",
+        Endpoint=email,
+    )
+    # Proomtion notification needs the filter policy because publish only accepts a topic and can't be constraintec then.
+    sns.subscribe(
+        TopicArn=database_settings.promotions_topic_arn,
+        Protocol = "email",
+        Endpoint = email,
+        Attributes = {"FilterPolicy": json.dumps({"member_id": [member_id]})},
+    )
+
+#promotion email
+def send_promotion_email(member_id, event_id):
+    sns.publish(
+        TopicArn=database_settings.promotions_topic_arn,
+        Subject="You're off the waitlist! :DDDD",
+        Message=f"A spot opened up and you're now registered for event {event_id}.",
+        MessageAttributes={"member_id": {"DataType": "String", "StringValue": member_id}},
+    )
