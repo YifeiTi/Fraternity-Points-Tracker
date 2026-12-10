@@ -48,3 +48,22 @@ it('preserves opaque cursors and surfaces structured API errors', async () => {
   await expect(createHttpApi('http://localhost:8000', auth).history({ cursor: 'a+b/c=' })).rejects.toMatchObject({ status: 400, code: 'INVALID_REQUEST', message: 'Invalid cursor' });
   expect(fetch.mock.calls[0][0]).toContain('cursor=a%2Bb%2Fc%3D');
 });
+
+it('uses the caller token for registration routes and preserves promotion responses', async () => {
+  const registration = { event_id: 'event-test', member_id: 'caller', status: 'waitlist', position: 2 };
+  const left = { event_id: 'event-test', member_id: 'caller', promoted_member_id: 'next-member' };
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify(registration)))
+    .mockResolvedValueOnce(new Response(JSON.stringify(registration)))
+    .mockResolvedValueOnce(new Response(JSON.stringify(left)));
+  vi.stubGlobal('fetch', fetch);
+  const api = createHttpApi('http://localhost:8000/', auth);
+  expect(await api.registration('event/test')).toEqual(registration);
+  expect(await api.joinEvent('event/test')).toEqual(registration);
+  expect(await api.leaveEvent('event/test')).toEqual(left);
+  expect(fetch.mock.calls.map(call => [call[0], call[1]])).toEqual([
+    ['http://localhost:8000/events/event%2Ftest/registration', { method: 'GET', headers: { Authorization: 'Bearer test-only' }, body: undefined }],
+    ['http://localhost:8000/events/event%2Ftest/join', { method: 'POST', headers: { Authorization: 'Bearer test-only' }, body: undefined }],
+    ['http://localhost:8000/events/event%2Ftest/leave', { method: 'POST', headers: { Authorization: 'Bearer test-only' }, body: undefined }],
+  ]);
+});

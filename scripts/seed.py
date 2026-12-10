@@ -58,17 +58,17 @@ class Client:
 
 def fixtures():
     return [
-        {"display_name": "Demo Avery", "identity_env": "SEED_IDENTITY_1", "token_env": "SEED_MEMBER_1_TOKEN"},
-        {"display_name": "Demo Blake", "identity_env": "SEED_IDENTITY_2", "token_env": "SEED_MEMBER_2_TOKEN"},
-        {"display_name": "Demo Cameron", "identity_env": "SEED_IDENTITY_3", "token_env": "SEED_MEMBER_3_TOKEN"},
+        {"display_name": "Demo Avery", "identity_env": "SEED_IDENTITY_1", "token_env": "SEED_MEMBER_1_TOKEN", "email_env": "SEED_MEMBER_1_EMAIL"},
+        {"display_name": "Demo Blake", "identity_env": "SEED_IDENTITY_2", "token_env": "SEED_MEMBER_2_TOKEN", "email_env": "SEED_MEMBER_2_EMAIL"},
+        {"display_name": "Demo Cameron", "identity_env": "SEED_IDENTITY_3", "token_env": "SEED_MEMBER_3_TOKEN", "email_env": "SEED_MEMBER_3_EMAIL"},
     ]
 
 
 def dry_run():
-    print("DRY RUN: no HTTP requests. Token values and identity references are never printed.")
+    print("DRY RUN: no HTTP requests. Token values, identity references, and email addresses are never printed.")
     print("GET /health; GET /events (officer preflight)")
     for index, item in enumerate(fixtures(), 1):
-        print(f"POST /members: {item['display_name']} (identity from {item['identity_env']})")
+        print(f"POST /members: {item['display_name']} (identity from {item['identity_env']}, email from {item['email_env']})")
         print(f"GET /members/me/points: verify member {index} using {item['token_env']}")
     print("POST /events: Demo service project (capacity 2)")
     print("POST /events: Demo chapter meeting (capacity 2)")
@@ -77,20 +77,27 @@ def dry_run():
 
 
 def apply_seed(client: Client, environ=os.environ):
-    required = ["SEED_OFFICER_TOKEN", *[key for item in fixtures() for key in (item["identity_env"], item["token_env"])]]
-    missing = [name for name in required if not environ.get(name)]
+    required = ["SEED_OFFICER_TOKEN", *[key for item in fixtures() for key in (item["identity_env"], item["token_env"], item["email_env"])]]
+    missing = [name for name in required if not environ.get(name, "").strip()]
     if missing:
         raise SeedError("Set environment variables: " + ", ".join(missing))
     identities = [environ[item["identity_env"]] for item in fixtures()]
     if len(set(identities)) != len(identities):
         raise SeedError("Each fake member needs a distinct existing test-account identity")
+    emails = [environ[item["email_env"]].strip() for item in fixtures()]
+    if len({email.casefold() for email in emails}) != len(emails):
+        raise SeedError("Each fake member needs a distinct email address for SNS promotion filters")
     officer = environ["SEED_OFFICER_TOKEN"]
     client.request("GET", "/health")
     client.request("GET", "/events", officer)  # Fail before writes while the backend is stubbed.
     members = []
     starting_points = {}
     for item in fixtures():
-        created = client.request("POST", "/members", officer, {"display_name": item["display_name"], "identity_reference": environ[item["identity_env"]]})
+        created = client.request("POST", "/members", officer, {
+            "display_name": item["display_name"],
+            "identity_reference": environ[item["identity_env"]],
+            "email": environ[item["email_env"]].strip(),
+        })
         member_id = created["member_id"]
         token = environ[item["token_env"]]
         points = client.request("GET", "/members/me/points", token)

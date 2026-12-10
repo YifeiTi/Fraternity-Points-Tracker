@@ -76,6 +76,8 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .event-info { flex: 1; }
 .event-info p { color: var(--muted); font-size: .875rem; margin: 0 0 4px; }
 .event-info small { color: var(--muted); }
+.event-registration { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; max-width: 300px; }
+.registration-error { color: #8a262d; }
 .badge { display: inline-block; border-radius: 5px; padding: 5px 9px; background: #eef2f0; color: #3c5a4f; font-size: .8rem; text-transform: capitalize; }
 .badge.checked-in { background: #e1f0e8; color: #235c3f; }
 .notice { padding: 14px 18px; background: #e1f0e8; border: 1px solid #b7d8c5; color: #235c3f; border-radius: 7px; margin-bottom: 20px; overflow-wrap: anywhere; }

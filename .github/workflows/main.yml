@@ -27,7 +27,8 @@ jobs:
         id: image
         run: |
           IMAGE_TAG="${{ github.sha }}"
-          IMAGE="${{ vars.ECR_REPOSITORY }}:${IMAGE_TAG:0:8}"
+          IMAGE="${{ vars.ECR_REPOSITORY }}:${IMAGE_TAG}"
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
-          docker build -t "${IMAGE}" .
+          docker build -f backend/Dockerfile -t "${IMAGE}" .
           docker push "${IMAGE}"
+        #Yifei changed: got rid of the 0:8 for image tag beacuse Yueye's tf needs 40 character hash (check ecs.tf) and directed the build to backend cause the yml is set to root

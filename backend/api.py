@@ -37,6 +37,9 @@ attendance_table = dynamodb.Table(database_settings.attendance_table_name)
 members_table = dynamodb.Table(database_settings.members_table_name)
 registrations_table = dynamodb.Table(database_settings.registrations_table_name)
 
+#sns stuff
+sns = boto3.client("sns", region_name = database_settings.aws_region)
+
 @router.get("/health", response_model=HealthResponse)
 def health():
     return HealthResponse()
@@ -85,6 +88,11 @@ def list_attendance(event_id: Identifier, principal: Officer, query: Pagination)
 def record_attendance(event_id: Identifier, body: AttendanceCreate, principal: Officer):
     event = get_event_item(event_id)
     results = []
+
+    for member_id in set(body.member_ids):
+        member = get_member_item(member_id)  # 404 if missing
+        if not member.get("active"):
+            raise HTTPException(409, f"Member {member_id} is inactive")
 
     for member_id in set(body.member_ids):
         recorded_at = datetime.now(timezone.utc).isoformat()
@@ -149,6 +157,7 @@ def my_history(principal: Member, query: Pagination):
         attendance_table, query,
         IndexName="member-first",
         KeyConditionExpression=Key("member_id").eq(principal.member_id),
+        ScanIndexForward=False
     )
     return Page[AttendanceHistory](
         items=[
@@ -185,15 +194,21 @@ def add_member(body: MemberCreate, principal: Officer):
         "active": True,
         "role": "member",
         "total_points": 0,
+        "email": body.email,
     }
     try:
         members_table.put_item(Item=item, ConditionExpression="attribute_not_exists(member_id)")
+        # Wrap the subscription in a try so member is saved at least
+        try:
+            subscribe_member(item["member_id"], body.email)
+        except ClientError as err:
+            print(f"SNS subscribe failed for {item['member_id']}: {err}")
     except ClientError as err:
         if err.response["Error"]["Code"] == "ConditionalCheckFailedException":
             raise HTTPException(409, "Member already exists")
         raise
     return MemberResponse(member_id=item["member_id"], identity_reference=item["identity_reference"],
-                          display_name=item["display_name"], active=True)
+                          display_name=item["display_name"], active=True, email=item["email"])
 
 
 
@@ -217,103 +232,127 @@ def inactivate_member(member_id: Identifier, principal: Officer):
 #Registration Routes
 
 #Choose what to display based on what's in the database
-@router.get("/events/{event_id}/registration")
+@router.get("/events/{event_id}/registration", response_model=RegistrationResponse)
 def my_registration(event_id: Identifier, principal: Member):
     member_id = principal.member_id
     #this is just to check to make sure the event exists
     get_event_item(event_id)
 
     # now time to make sure the registration doesn't already exist?
-    reg = registrations_table.get_item(
-        Key={"event_id": event_id, "member_id": member_id}, ConsistentRead=True,
-    ).get("Item")
+    reg = registrations_table.get_item(Key={"event_id": event_id, "member_id": member_id}).get("Item")
     if reg is None:
         return RegistrationResponse(event_id=event_id, member_id=member_id)
 
     position = None
     if reg["status"] =="waitlist":
-        position = waitlist_position(event_id, reg["waitlisted_at"], member_id)
+        position = waitlist_position(event_id, reg["waitlisted_at"])
     return RegistrationResponse(event_id=event_id, member_id=member_id, status = reg["status"], position=position)
 
 @router.post("/events/{event_id}/leave", response_model=LeaveResponse)
 def leave_event(event_id: Identifier, principal: Member):
     member_id = principal.member_id
-    for attempt in range(5):
-        event, registrations = registration_snapshot(event_id)
-        reg = next((r for r in registrations if r["member_id"] == member_id), None)
-        if reg is None:
-            raise HTTPException(404, "You haven't joined this event")
+    get_event_item(event_id)
+    reg = registrations_table.get_item(Key={"event_id": event_id, "member_id": member_id}).get("Item")
+    if reg is None:
+        raise HTTPException(404, "You haven't joined this event")
 
-        waiting = ordered_waitlist(registrations)
-        promoted = waiting[0] if reg["status"] == "registered" and waiting else None
-        count = int(event.get("registered_count", 0))
-        if reg["status"] == "registered" and promoted is None:
-            count -= 1
+    if reg["status"] == "waitlist":
+        # waitlisted members just get removed so no seats move up
+        try:
+            registrations_table.delete_item(
+                Key={"event_id": event_id, "member_id": member_id},
+                ConditionExpression="#s = :waitlist",  # in case they got promoted a moment ago
+                ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues={":waitlist": "waitlist"},
+            )
+        except ClientError as err:
+            if err.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise HTTPException(409, "Your registration just changed, try again")
+            raise
+        return LeaveResponse(event_id=event_id, member_id=member_id)
 
-        actions = [
+    try:
+        # remove the registration and free the seat in one transaction
+        client.transact_write_items(TransactItems=[
             {"Delete": {
                 "TableName": registrations_table.name,
                 "Key": {"event_id": {"S": event_id}, "member_id": {"S": member_id}},
-                "ConditionExpression": "#s = :status",
+                "ConditionExpression": "#s = :registered",
                 "ExpressionAttributeNames": {"#s": "status"},
-                "ExpressionAttributeValues": {":status": {"S": reg["status"]}},
+                "ExpressionAttributeValues": {":registered": {"S": "registered"}},
             }},
-        ]
-        if promoted is not None:
-            actions.append({"Update": {
-                "TableName": registrations_table.name,
-                "Key": {"event_id": {"S": event_id}, "member_id": {"S": promoted["member_id"]}},
-                "UpdateExpression": "SET #s = :registered REMOVE waitlisted_at",
-                "ConditionExpression": "#s = :waitlist",
-                "ExpressionAttributeNames": {"#s": "status"},
-                "ExpressionAttributeValues": {
-                    ":registered": {"S": "registered"}, ":waitlist": {"S": "waitlist"},
-                },
-            }})
+            {"Update": {
+                "TableName": events_table.name,
+                "Key": {"event_id": {"S": event_id}},
+                "UpdateExpression": "SET registered_count = registered_count - :one",
+                "ExpressionAttributeValues": {":one": {"N": "1"}},
+            }},
+        ])
+    except ClientError as err:
+        if err.response["Error"]["Code"] == "TransactionCanceledException":
+            raise HTTPException(409, "Your registration just changed, try again")
+        raise
 
-        # Delete, promotion, and the count change commit together. A new join
-        # cannot take the departing member's seat between these operations.
-        if not commit_registration_change(event, count, actions):
-            continue
-        promoted_id = promoted["member_id"] if promoted is not None else None
-        if promoted_id is not None:
-            send_promotion_email(promoted_id, event_id)
-        return LeaveResponse(event_id=event_id, member_id=member_id, promoted_member_id=promoted_id)
-    raise HTTPException(409, "Registrations changed, try again")
+    promoted = promote_next(event_id)
+    return LeaveResponse(event_id=event_id, member_id=member_id, promoted_member_id=promoted)
 
 @router.post("/events/{event_id}/join", response_model=RegistrationResponse)
 def join_event(event_id: Identifier, principal: Member):
     member_id = principal.member_id
-    for attempt in range(5):
-        event, registrations = registration_snapshot(event_id)
-        if any(r["member_id"] == member_id for r in registrations):
-            raise HTTPException(409, "Already registered or waitlisted")
-        waiting = ordered_waitlist(registrations)
-        count = int(event.get("registered_count", 0))
-        status = "registered" if count < int(event["capacity"]) and not waiting else "waitlist"
-        now = datetime.now(timezone.utc).isoformat()
-        item = {
-            "event_id": {"S": event_id}, "member_id": {"S": member_id},
-            "status": {"S": status},
-            "joined_at" if status == "registered" else "waitlisted_at": {"S": now},
-        }
-        actions = [
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        client.transact_write_items(TransactItems=[
+            #Constrained write handles concurrency issues too :D
+            {"Update": {
+                "TableName": events_table.name,
+                "Key": {"event_id": {"S": event_id}},
+                "UpdateExpression": "SET registered_count = registered_count + :one",
+                # capacity is a reserved word in dynamo so it needs the #cap placeholder
+                "ConditionExpression": "attribute_exists(event_id) AND registered_count < #cap",
+                "ExpressionAttributeNames": {"#cap": "capacity"},
+                "ExpressionAttributeValues": {":one": {"N": "1"}},
+            }},
             {"Put": {
                 "TableName": registrations_table.name,
-                "Item": item,
-                "ConditionExpression": "attribute_not_exists(member_id)",
+                "Item": {
+                    "event_id": {"S": event_id},
+                    "member_id": {"S": member_id},
+                    "status": {"S": "registered"},
+                    "joined_at": {"S": now},
+                },
+                "ConditionExpression": "attribute_not_exists(member_id)",  # one row per member per event
             }},
-        ]
-        # Even waitlisting changes the event version. A concurrent leave must
-        # either see this waiter or retry before freeing a seat.
-        if not commit_registration_change(event, count + (status == "registered"), actions):
-            continue
-        return RegistrationResponse(
-            event_id=event_id, member_id=member_id, status=status,
-            position=sum(waitlist_order(r) < (now, member_id) for r in waiting) + 1
-            if status == "waitlist" else None,
+        ])
+        return RegistrationResponse(event_id=event_id, member_id=member_id, status = "registered")
+    
+    except ClientError as err:
+        if err.response["Error"]["Code"] != "TransactionCanceledException":
+            raise
+        reasons = [r["Code"] for r in err.response["CancellationReasons"]]
+        if reasons[1] == "ConditionalCheckFailed":
+            raise HTTPException(409, "Already registered or waitlisted")
+        if "TransactionConflict" in reasons:
+            raise HTTPException(409, "Someone else was joining at the same time, try again")
+        #check to see if event exists, again.
+        get_event_item(event_id)
+
+    try:
+        registrations_table.put_item(
+            Item={
+                "event_id": event_id,
+                "member_id": member_id,
+                "status": "waitlist",
+                "waitlisted_at": now,  # cool thing is that the sparse index row only exists for items tha thave the attributes for both keys for the sparse index, so it if an entry doesn't have this, it won't exist in the secondary index at all.
+            },
+            ConditionExpression="attribute_not_exists(member_id)",
         )
-    raise HTTPException(409, "Registrations changed, try again")
+
+    except ClientError as err:
+        if err.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise HTTPException(409, "Already registered or waitlisted")
+        raise
+    return RegistrationResponse(event_id=event_id, member_id=member_id, status="waitlist",
+                                position=waitlist_position(event_id, now))
 
 #Helper methods
 def get_event_item(event_id):
@@ -371,75 +410,85 @@ def slice_page(items, query):
     return items[start:end], (str(end) if end < len(items) else None)
 
 #Registration helpers
-def event_registrations(event_id):
-    # GSIs lag behind writes. Read the base table consistently for decisions
-    # about seats and FIFO order, including every page for this event.
-    options = {"KeyConditionExpression": Key("event_id").eq(event_id), "ConsistentRead": True}
-    items = []
-    while True:
-        response = registrations_table.query(**options)
-        items.extend(response["Items"])
-        if not response.get("LastEvaluatedKey"):
-            return items
-        options["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+def promote_next(event_id):
+    #Try a few times in case another request changes the waitlist at the same moment
+    for attempt in range(3):
+        items = registrations_table.query(
+            IndexName="waitlist-index",
+            KeyConditionExpression=Key("event_id").eq(event_id),
+            Limit=1,  
+        )["Items"]
+        #if noone in sparse index return none
+        if not items:
+            return None
+        member_id = items[0]["member_id"]
 
+        try:
+            client.transact_write_items(TransactItems=[
+                {"Update": {
+                    "TableName": registrations_table.name,
+                    "Key": {"event_id": {"S": event_id}, "member_id": {"S": member_id}},
+                    # Removing waitlisted_at takes them out of the waitlist-index
+                    "UpdateExpression": "SET #s = :registered REMOVE waitlisted_at",
 
-def registration_snapshot(event_id):
-    event = events_table.get_item(Key={"event_id": event_id}, ConsistentRead=True).get("Item")
-    if event is None:
-        raise HTTPException(404, "Event not found")
-    # Read the version BEFORE the rows. Every registration mutation changes it
-    # atomically, so a concurrent mutation makes the later transaction retry.
-    return event, event_registrations(event_id)
+                    #Apparently status is a reserved word for dynamo so this part is needed oopsies.
+                    "ConditionExpression": "#s = :waitlist",
+                    "ExpressionAttributeNames": {"#s": "status"},
+                    "ExpressionAttributeValues": {
+                        #the :registered just means "registered" basically
+                        ":registered": {"S": "registered"},
+                        ":waitlist": {"S": "waitlist"},
+                    },
+                }},
+                {"Update": {
+                    "TableName": events_table.name,
+                    "Key": {"event_id": {"S": event_id}},
+                    "UpdateExpression": "SET registered_count = registered_count + :one",
+                    # capacity is reserved too
+                    "ConditionExpression": "registered_count < #cap",
+                    "ExpressionAttributeNames": {"#cap": "capacity"},
+                    "ExpressionAttributeValues": {":one": {"N": "1"}},
+                }},
+            ])
+        except ClientError as err:
+            if err.response["Error"]["Code"] != "TransactionCanceledException":
+                raise
+            continue  # someone else changed things
 
+        send_promotion_email(member_id, event_id)
+        return member_id
+    return None
 
-def commit_registration_change(event, count, actions):
-    version = int(event.get("registration_version", 0))
-    version_condition = (
-        "registration_version = :version" if "registration_version" in event
-        else "attribute_not_exists(registration_version)"
+def waitlist_position(event_id, waitlisted_at):
+    # position = number of people who joined the waitlist before you, plus one
+    resp = registrations_table.query(
+        #Name of the secondary index on registrations
+        IndexName="waitlist-index",
+        KeyConditionExpression=Key("event_id").eq(event_id) & Key("waitlisted_at").lt(waitlisted_at),
+        Select="COUNT",
     )
-    values = {
-        ":next": {"N": str(version + 1)}, ":count": {"N": str(count)},
-        ":capacity": {"N": str(event["capacity"])},
-    }
-    if "registration_version" in event:
-        values[":version"] = {"N": str(version)}
-    event_update = {"Update": {
-        "TableName": events_table.name,
-        "Key": {"event_id": {"S": event["event_id"]}},
-        "UpdateExpression": "SET registered_count = :count, registration_version = :next",
-        "ConditionExpression": f"attribute_exists(event_id) AND #capacity = :capacity AND ({version_condition})",
-        "ExpressionAttributeNames": {"#capacity": "capacity"},
-        "ExpressionAttributeValues": values,
-    }}
-    try:
-        client.transact_write_items(
-            TransactItems=[event_update, *actions], ClientRequestToken=str(uuid.uuid4()),
-        )
-    except ClientError as err:
-        if err.response["Error"]["Code"] != "TransactionCanceledException":
-            raise
-        codes = {r.get("Code") for r in err.response.get("CancellationReasons", [])} - {None, "None"}
-        if codes and codes <= {"ConditionalCheckFailed", "TransactionConflict"}:
-            return False
-        # Throttling, validation, and other failures do not mean the event is full.
-        raise
-    return True
+    return resp["Count"] + 1
 
+#sns helper methods, subs 1 memeber to both subscriptions
+def subscribe_member(member_id, email):
+    sns.subscribe(
+        TopicArn=database_settings.event_updates_topic_arn,
+        Protocol="email",
+        Endpoint=email,
+    )
+    # Proomtion notification needs the filter policy because publish only accepts a topic and can't be constraintec then.
+    sns.subscribe(
+        TopicArn=database_settings.promotions_topic_arn,
+        Protocol = "email",
+        Endpoint = email,
+        Attributes = {"FilterPolicy": json.dumps({"member_id": [member_id]})},
+    )
 
-def waitlist_order(registration):
-    # A member ID makes ordering deterministic when timestamps are identical.
-    return registration["waitlisted_at"], registration["member_id"]
-
-
-def ordered_waitlist(registrations):
-    return sorted((r for r in registrations if r["status"] == "waitlist"), key=waitlist_order)
-
+#promotion email
 def send_promotion_email(member_id, event_id):
-    # placeholder until SES is set up
-    print(f"EMAIL: {member_id} was promoted off the waitlist for event {event_id}")
-
-def waitlist_position(event_id, waitlisted_at, member_id):
-    waiting = ordered_waitlist(event_registrations(event_id))
-    return sum(waitlist_order(r) < (waitlisted_at, member_id) for r in waiting) + 1
+    sns.publish(
+        TopicArn=database_settings.promotions_topic_arn,
+        Subject="You're off the waitlist! :DDDD",
+        Message=f"A spot opened up and you're now registered for event {event_id}.",
+        MessageAttributes={"member_id": {"DataType": "String", "StringValue": member_id}},
+    )
